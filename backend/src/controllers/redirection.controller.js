@@ -1,60 +1,42 @@
 const service = require("../services/redirection.service");
 
-// CREATE
-const createRedirection = async (req, res) => {
-  try {
-    const result = await service.createRedirectionService(
-      req.body,
-      { id: req.user.id, type: req.user.role }
-    );
+const actorOf = (req) => ({ id: req.user.id, type: req.user.role });
 
-    res.json({ success: true, data: result });
+// Exécute une action du service et renvoie { success, data } ou { success: false, message }
+const handle = (action) => async (req, res) => {
+  try {
+    const data = await action(req);
+    res.json({ success: true, data, message: data?.message });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    res.status(err.status || 400).json({ success: false, message: err.message });
   }
 };
 
-// ACCEPT
-const acceptRedirection = async (req, res) => {
-  try {
-    const result = await service.acceptRedirectionService(
-      req.params.id,
-      { id: req.user.id, type: req.user.role }
-    );
+// Créer une ou plusieurs parts : { transaction_id, reason, parts: [{ to_agent_id, amount }] }
+const createRedirection = handle((req) => service.createRedirectionService(req.body, actorOf(req)));
 
-    res.json({ success: true, data: result });
-  } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
-  }
-};
+const acceptRedirection = handle((req) => service.acceptRedirectionService(req.params.id, actorOf(req)));
 
-// REJECT
-const rejectRedirection = async (req, res) => {
-  try {
-    const result = await service.rejectRedirectionService(
-      req.params.id,
-      { id: req.user.id, type: req.user.role }
-    );
+const rejectRedirection = handle((req) => service.rejectRedirectionService(req.params.id, actorOf(req)));
 
-    res.json({ success: true, data: result });
-  } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
-  }
-};
+// Retirer une part pas encore payée (admin, semi-admin, agent d'origine)
+const cancelRedirection = handle((req) => service.cancelRedirectionService(req.params.id, actorOf(req)));
 
-const getMyRedirections = async (req, res) => {
-  try {
-    const status = req.query.status || null; // ?status=pending|accepted|rejected
-    const result = await service.getAgentRedirectionsService(req.user.id, status);
-    res.json({ success: true, data: result });
-  } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
-  }
-};
+// « J'ai payé ma part » (agent payeur, ou admin / semi-admin pour lui)
+const payRedirection = handle((req) => service.payRedirectionService(req.params.id, actorOf(req)));
+
+// ?status=pending|accepted|paid|rejected|cancelled
+const getMyRedirections = handle((req) => service.getAgentRedirectionsService(req.user.id, req.query.status || null));
+
+// Répartition du paiement d'une transaction (agent d'origine, agents payeurs, personnel)
+const getTransactionSplit = handle((req) => service.getTransactionSplitService(req.params.transactionId, actorOf(req)));
 
 module.exports = {
   createRedirection,
   acceptRedirection,
   rejectRedirection,
+  cancelRedirection,
+  payRedirection,
   getMyRedirections,
+  getTransactionSplit,
 };

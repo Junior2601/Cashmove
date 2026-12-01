@@ -3,6 +3,7 @@ const db = require("../config/db");
 const Transaction = require("../models/transaction.model");
 const History = require("../models/history.model");
 const Beneficiaries = require("../models/clientBook.model")("beneficiaries");
+const { businessError } = require("../utils/dbError");
 
 // clientId : id du client connecté (V2), null en mode invité
 const createTransactionService = async (data, clientId = null) => {
@@ -55,6 +56,10 @@ const createTransactionService = async (data, clientId = null) => {
   };
 };
 
+// « Effectuer » (migration 009 — multi-redirection) :
+//   agent d'origine     → paie le reste qui lui revient ; la transaction n'est
+//                         effectuée que si toutes les parts redirigées sont payées
+//   admin / semi-admin  → paie tout ce qui reste (parts acceptées + reste)
 const finalizeTransactionService = async (transaction_id, actor) => {
   let result;
   try {
@@ -67,6 +72,17 @@ const finalizeTransactionService = async (transaction_id, actor) => {
     const msg = error.message || "";
     console.error("❌ finalize_transaction error:", msg);
 
+    // Messages rédigés côté SQL (agent concerné, montants, devise)
+    const readable = businessError(error, [
+      "REDIRECTIONS_PENDING",
+      "NOTHING_TO_PAY",
+      "INSUFFICIENT_FUNDS",
+      "BALANCE_NOT_FOUND_RECV",
+      "BALANCE_NOT_FOUND_SEND",
+      "AMOUNT_EXCEEDS_REMAINING",
+    ]);
+    if (readable) throw readable;
+
     if (msg.includes("LOCK_CONFLICT"))
       throw new Error("Transaction en cours de traitement, réessayez dans quelques secondes");
     if (msg.includes("TRANSACTION_NOT_FOUND"))
@@ -76,15 +92,11 @@ const finalizeTransactionService = async (transaction_id, actor) => {
     if (msg.includes("AGENT_NOT_AUTHORIZED"))
       throw new Error("Vous n'êtes pas autorisé à traiter cette transaction");
     if (msg.includes("AGENT_INACTIVE"))
-      throw new Error("Agent inactif");
+      throw new Error("Agent payeur inactif");
     if (msg.includes("AGENT_CANNOT_PROCESS"))
       throw new Error("Agent non autorisé à traiter");
     if (msg.includes("CURRENCIES_NOT_FOUND"))
       throw new Error("Devises introuvables pour ces pays");
-    if (msg.includes("BALANCE_NOT_FOUND"))
-      throw new Error("Balance introuvable pour cet agent");
-    if (msg.includes("INSUFFICIENT_FUNDS"))
-      throw new Error(msg.replace("ERROR: ", "").replace("INSUFFICIENT_FUNDS: ", "Fonds insuffisants : "));
 
     await History.create({
       action_type: "transaction_failed",
@@ -101,7 +113,10 @@ const finalizeTransactionService = async (transaction_id, actor) => {
 
   return {
     success: true,
-    message: "Transaction effectuée avec succès",
+    completed: result.completed === true,
+    message: result.completed
+      ? "Transaction effectuée avec succès"
+      : "Votre part est payée : la transaction attend le paiement des autres agents",
     data: result,
   };
 };

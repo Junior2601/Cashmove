@@ -2,6 +2,21 @@ import React, { useEffect, useState, useCallback } from "react";
 import api from "../../api/axios";
 import useStaffLive from "../../realtime/useStaffLive";
 import LiveNotice from "../../realtime/LiveNotice";
+import SplitRedirectModal from "../../components/staff/SplitRedirectModal";
+import PaymentSplitBlock, { SplitBadge } from "../../components/staff/PaymentSplitBlock";
+import { canRedirect as canRedirectTx, fmtMoney, isSplit, toNumber } from "../../components/staff/split";
+
+// Message de confirmation de « Effectuer » (multi-redirection)
+const finalizeMessage = (tx) => {
+  if (!tx) return "";
+  if (!isSplit(tx)) {
+    return `Voulez-vous marquer la transaction ${tx.tracking_code} comme effectuée ? Cette action est irréversible.`;
+  }
+  if (toNumber(tx.pending_parts) > 0) {
+    return `${tx.pending_parts} part(s) de ${tx.tracking_code} attendent encore la réponse de l'agent : faites-les accepter ou retirez-les (détail de la transaction) avant d'effectuer.`;
+  }
+  return `Toutes les parts acceptées de ${tx.tracking_code} et le reste de ${tx.agent_name || "l'agent d'origine"} (${fmtMoney(tx.origin_due_amount)} ${tx.to_currency_code || ""}) seront marqués payés : les soldes des agents concernés sont débités. Cette action est irréversible.`;
+};
 import {
   Search,
   Filter,
@@ -87,92 +102,9 @@ function ConfirmModal({ open, onClose, onConfirm, title, message, confirmLabel, 
   );
 }
 
-// ─── Modal de redirection ────────────────────────────────────────────────────
-function RedirectModal({ open, onClose, onConfirm, agents, loading, transaction, selectedAgentId, setSelectedAgentId, reason, setReason, error }) {
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-gray-100">
-        <div className="flex items-start gap-3 mb-4">
-          <Share2 size={22} className="text-indigo-500 flex-shrink-0 mt-0.5" />
-          <div>
-            <h3 className="text-base font-semibold text-gray-900">Rediriger la transaction</h3>
-            <p className="text-sm text-gray-500 mt-1">
-              {transaction?.tracking_code} — {transaction?.receive_amount} {transaction?.to_currency_code}
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Agent destinataire <span className="text-red-500">*</span>
-            </label>
-            <select
-              value={selectedAgentId || ""}
-              onChange={e => setSelectedAgentId(e.target.value ? parseInt(e.target.value, 10) : "")}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
-            >
-              <option value="">-- Choisir un agent --</option>
-              {agents.map(agent => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name} ({agent.email}) - {agent.country_name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Raison de la redirection <span className="text-red-500">*</span>
-            </label>
-            <textarea
-              value={reason}
-              onChange={e => setReason(e.target.value)}
-              placeholder="Ex : Fonds insuffisants, l'agent est indisponible..."
-              rows={3}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-400 resize-none"
-            />
-          </div>
-
-          {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm flex items-start gap-2">
-              <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-        </div>
-
-        <div className="flex justify-end gap-2 mt-6">
-          <button
-            onClick={onClose}
-            disabled={loading}
-            className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50"
-          >
-            Annuler
-          </button>
-          <button
-            onClick={onConfirm}
-            disabled={loading || !selectedAgentId || !reason.trim()}
-            className="px-4 py-2 text-sm text-white bg-indigo-600 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition-colors disabled:opacity-50"
-          >
-            {loading && <Loader2 size={14} className="animate-spin" />}
-            Confirmer la redirection
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ─── Modal de détail (centré) ────────────────────────────────────────────────
-function TransactionDetailModal({ transaction, onClose, onFinalize, onCancel, onRedirect, actionLoading }) {
-  if (!transaction) return null;
-
-  const canFinalize = transaction.status === "validee";
-  const canCancel   = transaction.status === "en_attente" || transaction.status === "validee";
-  const canRedirect = transaction.status === "validee";
-
+function TransactionDetailModal({ transaction, onClose, onFinalize, onCancel, onRedirect, actionLoading, refreshKey, onChanged }) {
+  // Hooks avant tout retour anticipé (ordre des hooks constant)
   const [copied, setCopied] = useState(false);
 
   const copyToClipboard = (text) => {
@@ -181,6 +113,13 @@ function TransactionDetailModal({ transaction, onClose, onFinalize, onCancel, on
       setTimeout(() => setCopied(false), 2000);
     }).catch(err => console.error("Erreur copie :", err));
   };
+
+  if (!transaction) return null;
+
+  const canFinalize = transaction.status === "validee";
+  const canCancel   = transaction.status === "en_attente" || (transaction.status === "validee" && toNumber(transaction.paid_amount) === 0);
+  const canRedirect = canRedirectTx(transaction);
+  const split       = isSplit(transaction);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
@@ -196,6 +135,9 @@ function TransactionDetailModal({ transaction, onClose, onFinalize, onCancel, on
         </div>
 
         <div className="p-4 space-y-3 max-h-[60vh] overflow-y-auto">
+          {/* Répartition du paiement — affichée seulement si des parts ont été redirigées */}
+          <PaymentSplitBlock transactionId={transaction.id} viewer="staff" refreshKey={refreshKey} onChanged={onChanged} />
+
           <div className="grid grid-cols-2 gap-3">
             <InfoItem label="De" value={transaction.from_country} />
             <InfoItem label="Vers" value={transaction.to_country} />
@@ -220,7 +162,7 @@ function TransactionDetailModal({ transaction, onClose, onFinalize, onCancel, on
                 )}
               </div>
             </div>
-            <InfoItem label="Agent" value={transaction.agent_name} />
+            <InfoItem label={split ? "Agent d'origine" : "Agent"} value={transaction.agent_name} />
             <InfoItem label="Numéro autorisé" value={transaction.authorized_number} />
             <InfoItem label="Statut" value={translateStatus(transaction.status)} colored status={transaction.status} />
             <InfoItem label="Créée le" value={fmtDate(transaction.created_at)} />
@@ -246,7 +188,7 @@ function TransactionDetailModal({ transaction, onClose, onFinalize, onCancel, on
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-600 border border-indigo-300 bg-white rounded-lg hover:bg-indigo-50 transition-colors disabled:opacity-50"
               >
                 <Share2 size={12} />
-                Rediriger
+                {split ? "Répartir le reste" : "Rediriger"}
               </button>
             )}
             {canFinalize && (
@@ -363,12 +305,8 @@ export default function AdminTransactions() {
 
   // États pour la redirection
   const [activeAgents, setActiveAgents] = useState([]);
-  const [redirectModalOpen, setRedirectModalOpen] = useState(false);
-  const [redirectTransaction, setRedirectTransaction] = useState(null);
-  const [selectedAgentId, setSelectedAgentId] = useState("");
-  const [redirectReason, setRedirectReason] = useState("");
-  const [redirectLoading, setRedirectLoading] = useState(false);
-  const [redirectError, setRedirectError] = useState("");
+  const [redirectTransaction, setRedirectTransaction] = useState(null);   // modale « Répartir le paiement »
+  const [splitRefresh, setSplitRefresh] = useState(0);                    // recharge le bloc de répartition
 
   // Modales finalisation / annulation
   const [finalizeModal, setFinalizeModal] = useState({ open: false, transaction: null });
@@ -439,7 +377,15 @@ export default function AdminTransactions() {
   }, [filters, pagination.limit, fetchTransactions]);
 
   // Temps réel (cahier V2 · NOT-05) : la liste se met à jour sans recharger la page
-  const live = useStaffLive(() => fetchTransactions(pagination.page));
+  const live = useStaffLive(() => {
+    fetchTransactions(pagination.page);
+    setSplitRefresh((k) => k + 1);
+  });
+
+  // La modale de détail suit la liste rechargée (répartition, statut)
+  const shownTransaction = selectedTransaction
+    ? transactions.find((t) => t.id === selectedTransaction.id) || selectedTransaction
+    : null;
 
   useEffect(() => {
     fetchActiveAgents();
@@ -452,8 +398,8 @@ export default function AdminTransactions() {
     setActionLoading("finalize");
     setActionError(null);
     try {
-      await api.put(`/transactions/process/${tx.id}`, {});
-      setActionSuccess("Transaction effectuée avec succès !");
+      const res = await api.put(`/transactions/process/${tx.id}`, {});
+      setActionSuccess(res.data?.data?.message || "Transaction effectuée avec succès !");
       setFinalizeModal({ open: false, transaction: null });
       setSelectedTransaction(null);
       fetchTransactions(pagination.page);
@@ -483,29 +429,16 @@ export default function AdminTransactions() {
     }
   };
 
-  const handleRedirectConfirm = async () => {
-    if (!redirectTransaction || !selectedAgentId || !redirectReason.trim()) return;
-    setRedirectLoading(true);
-    setRedirectError("");
-    try {
-      await api.post("/redirections", {
-        transaction_id: redirectTransaction.id,
-        to_agent_id: selectedAgentId,
-        reason: redirectReason
-      });
-      setActionSuccess(`Transaction ${redirectTransaction.tracking_code} redirigée avec succès.`);
-      setRedirectModalOpen(false);
-      setRedirectTransaction(null);
-      setSelectedAgentId("");
-      setRedirectReason("");
-      setSelectedTransaction(null);
-      fetchTransactions(pagination.page);
-    } catch (err) {
-      const msg = err.response?.data?.message || "Erreur lors de la redirection.";
-      setRedirectError(msg);
-    } finally {
-      setRedirectLoading(false);
-    }
+  // Parts créées (une ou plusieurs)
+  const handleRedirectDone = (data) => {
+    const n = data?.parts?.length || 1;
+    setActionSuccess(
+      n > 1
+        ? `Transaction ${data?.tracking_code} répartie entre ${n} agents.`
+        : `Transaction ${data?.tracking_code || redirectTransaction?.tracking_code} redirigée avec succès.`
+    );
+    setRedirectTransaction(null);
+    fetchTransactions(pagination.page);
   };
 
   const openFinalize = (tx) => {
@@ -519,13 +452,7 @@ export default function AdminTransactions() {
     setCancelModal({ open: true, transaction: tx });
   };
 
-  const openRedirect = (tx) => {
-    setRedirectError("");
-    setSelectedAgentId("");
-    setRedirectReason("");
-    setRedirectTransaction(tx);
-    setRedirectModalOpen(true);
-  };
+  const openRedirect = (tx) => setRedirectTransaction(tx);
 
   // ── Gestion des filtres ───────────────────────────────────────────────────
   const handleFilterChange = (key, value) => setFilters(p => ({ ...p, [key]: value }));
@@ -549,7 +476,7 @@ export default function AdminTransactions() {
         onClose={() => setFinalizeModal({ open: false, transaction: null })}
         onConfirm={handleFinalizeConfirm}
         title="Confirmer la finalisation"
-        message={`Voulez-vous marquer la transaction ${finalizeModal.transaction?.tracking_code} comme effectuée ? Cette action est irréversible.`}
+        message={finalizeMessage(finalizeModal.transaction)}
         confirmLabel="Oui, effectuer"
         confirmColor="green"
         loading={actionLoading === "finalize"}
@@ -569,27 +496,26 @@ export default function AdminTransactions() {
         setReason={setCancelReason}
       />
 
-      <RedirectModal
-        open={redirectModalOpen}
-        onClose={() => { setRedirectModalOpen(false); setRedirectTransaction(null); setRedirectError(""); }}
-        onConfirm={handleRedirectConfirm}
-        agents={activeAgents}
-        loading={redirectLoading}
-        transaction={redirectTransaction}
-        selectedAgentId={selectedAgentId}
-        setSelectedAgentId={setSelectedAgentId}
-        reason={redirectReason}
-        setReason={setRedirectReason}
-        error={redirectError}
-      />
+      {redirectTransaction && (
+        <SplitRedirectModal
+          key={redirectTransaction.id}
+          open
+          transaction={redirectTransaction}
+          agents={activeAgents}
+          onClose={() => setRedirectTransaction(null)}
+          onDone={handleRedirectDone}
+        />
+      )}
 
       <TransactionDetailModal
-        transaction={selectedTransaction}
+        transaction={shownTransaction}
         onClose={() => setSelectedTransaction(null)}
         onFinalize={(tx) => { setSelectedTransaction(null); openFinalize(tx); }}
         onCancel={(tx) => { setSelectedTransaction(null); openCancel(tx); }}
         onRedirect={(tx) => { setSelectedTransaction(null); openRedirect(tx); }}
         actionLoading={actionLoading}
+        refreshKey={splitRefresh}
+        onChanged={() => fetchTransactions(pagination.page)}
       />
 
       {actionSuccess && (
@@ -811,10 +737,11 @@ export default function AdminTransactions() {
                 <tbody className="bg-white divide-y divide-gray-200">
                   {transactions.map(t => {
                     const canFinalize = t.status === "validee";
-                    const canCancel   = t.status === "en_attente" || t.status === "validee";
-                    const canRedirect = t.status === "validee";
+                    const canCancel   = t.status === "en_attente" || (t.status === "validee" && toNumber(t.paid_amount) === 0);
+                    const canRedirect = canRedirectTx(t);
+                    const redirected  = isSplit(t);
                     return (
-                      <tr key={t.id} className="hover:bg-gray-50 transition-colors">
+                      <tr key={t.id} className={`hover:bg-gray-50 transition-colors ${redirected ? "bg-violet-50/40" : ""}`}>
                         <td className="px-4 py-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <Hash size={13} className="text-gray-400" />
@@ -835,9 +762,17 @@ export default function AdminTransactions() {
                           </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          <div className="flex items-center gap-2 text-sm text-gray-700">
-                            <User size={12} className="text-gray-400" />
-                            <span className="truncate max-w-[90px]">{t.agent_name || "—"}</span>
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center gap-2 text-sm text-gray-700">
+                              <User size={12} className="text-gray-400" />
+                              <span className="truncate max-w-[90px]">{t.agent_name || "—"}</span>
+                            </div>
+                            <SplitBadge tx={t} />
+                            {redirected && t.status === "validee" && (
+                              <span className="text-[10px] text-violet-700">
+                                Versé {fmtMoney(t.paid_amount)} / {fmtMoney(t.receive_amount)} {t.to_currency_code || ""}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
@@ -889,10 +824,11 @@ export default function AdminTransactions() {
           <div className="md:hidden space-y-3">
             {transactions.map(t => {
               const canFinalize = t.status === "validee";
-              const canCancel   = t.status === "en_attente" || t.status === "validee";
-              const canRedirect = t.status === "validee";
+              const canCancel   = t.status === "en_attente" || (t.status === "validee" && toNumber(t.paid_amount) === 0);
+              const canRedirect = canRedirectTx(t);
+              const redirected  = isSplit(t);
               return (
-                <div key={t.id} className="bg-white rounded-xl shadow-sm p-3 border border-gray-200">
+                <div key={t.id} className={`bg-white rounded-xl shadow-sm p-3 border ${redirected ? "border-violet-300" : "border-gray-200"}`}>
                   <div className="flex justify-between items-start mb-3">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <Hash size={13} className="text-blue-600 flex-shrink-0" />
@@ -910,6 +846,16 @@ export default function AdminTransactions() {
                       <ArrowRight size={10} className="text-gray-400" />
                       <span className="font-medium text-gray-900 text-xs">{t.to_country || "N/A"}</span>
                     </div>
+                    {redirected && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <SplitBadge tx={t} />
+                        {t.status === "validee" && (
+                          <span className="text-[10px] text-violet-700">
+                            Versé {fmtMoney(t.paid_amount)} / {fmtMoney(t.receive_amount)} {t.to_currency_code || ""}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <div className="flex items-center gap-2">
                       <DollarSign size={11} className="text-green-600 flex-shrink-0" />
                       <span className="font-semibold text-gray-900 text-sm">{fmt(t.send_amount)} {t.from_currency_code || ""}</span>

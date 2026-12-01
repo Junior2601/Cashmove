@@ -2,7 +2,7 @@
 //
 // Rooms :
 //   user:{id}     client connecté (ses statuts et notifications)
-//   agent:{id}    agent (ses nouvelles transactions, réassignations)
+//   agent:{id}    agent (ses nouvelles transactions, réassignations, parts redirigées)
 //   staff         admins et semi-admins (tout)
 //   trx:{ref}     suivi d'une référence par un invité (trx:subscribe)
 //
@@ -78,6 +78,13 @@ const handlers = {
     let target = io.to(`trx:${e.tracking_code}`).to("staff");
     if (e.client_id) target = target.to(`user:${e.client_id}`);
     if (e.assigned_agent_id) target = target.to(`agent:${e.assigned_agent_id}`);
+    // Agents qui paient une part de la transaction (multi-redirection)
+    const { rows: payers } = await db.query(
+      `SELECT DISTINCT to_agent_id FROM redirections
+       WHERE transaction_id = $1 AND status IN ('pending', 'accepted', 'paid')`,
+      [e.transaction_id]
+    );
+    for (const p of payers) target = target.to(`agent:${p.to_agent_id}`);
     target.emit("transaction:status", payload);
 
     if (e.notification_id) await emitNotification(e.notification_id);
@@ -89,7 +96,16 @@ const handlers = {
     }
   },
 
-  // Redirection acceptée : l'ancien et le nouvel agent rafraîchissent leur liste
+  // Une part a été créée, acceptée, refusée, payée ou retirée (migration 009) :
+  // l'agent d'origine, l'agent payeur et le back-office rafraîchissent leur liste
+  redirection: async (e) => {
+    let target = io.to("staff");
+    if (e.from_agent_id) target = target.to(`agent:${e.from_agent_id}`);
+    if (e.to_agent_id) target = target.to(`agent:${e.to_agent_id}`);
+    target.emit("redirection:update", e);
+  },
+
+  // Réassignation d'une transaction : l'ancien et le nouvel agent rafraîchissent leur liste
   assigned: async (e) => {
     let target = io.to("staff");
     if (e.from_agent_id) target = target.to(`agent:${e.from_agent_id}`);

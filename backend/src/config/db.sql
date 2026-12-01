@@ -653,6 +653,8 @@ $$;
 
 -- -------------------------------------------------------------------
 -- Redirections : create / accept / reject
+-- (version « un seul agent » : remplacées, avec finalize_transaction, par
+--  migrations/009_multi_redirections.sql — plusieurs agents par transaction)
 -- -------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION create_redirection(
     p_transaction_id INT,

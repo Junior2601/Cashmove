@@ -39,6 +39,7 @@ export default function useStaffLive(onChange, { onCreated } = {}) {
     });
     socket.on("transaction:status", refresh);
     socket.on("transaction:assigned", refresh);
+    socket.on("redirection:update", refresh);   // parts redirigées (multi-redirection)
     // Reconnexion après une coupure : on recharge pour ne rien manquer
     socket.io.on("reconnect", refresh);
 

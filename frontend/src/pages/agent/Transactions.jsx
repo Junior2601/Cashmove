@@ -3,6 +3,33 @@ import { createPortal } from "react-dom";
 import api from "../../api/axios";
 import useStaffLive from "../../realtime/useStaffLive";
 import LiveNotice from "../../realtime/LiveNotice";
+import PaymentSplitBlock, { SplitBadge } from "../../components/staff/PaymentSplitBlock";
+import { fmtMoney, isSplit, partStatus, toNumber } from "../../components/staff/split";
+
+// ─── Ce que l'agent connecté peut faire sur une ligne (multi-redirection) ────
+//   agent d'origine : paie le reste qui lui revient (« Effectuer » / « Payer ma part »)
+//   agent payeur    : accepte ou refuse sa part, puis confirme l'avoir payée
+function rowState(t) {
+  const open      = t.status === "validee";
+  const isOrigin  = t.is_origin === true;
+  const split     = isSplit(t);
+  const originDue = toNumber(t.origin_due_amount);
+  const part      = t.my_part_id
+    ? { id: t.my_part_id, status: t.my_part_status, amount: t.my_part_amount, reason: t.my_part_reason }
+    : null;
+  return {
+    isOrigin,
+    isAway: t.is_redirected_away === true,   // ancien modèle : redirigée entièrement
+    split,
+    originDue,
+    part,
+    canFinalize:   isOrigin && open && originDue > 0,
+    waitingOthers: isOrigin && open && originDue === 0 && split,
+    canCancel:     isOrigin && (t.status === "en_attente" || (open && toNumber(t.paid_amount) === 0)),
+    canAnswer:     !!part && part.status === "pending" && open,
+    canPayPart:    !!part && part.status === "accepted" && open,
+  };
+}
 import {
   Search,
   Filter,
@@ -142,7 +169,8 @@ function ConfirmModal({
 
 // ─── Modal de détail ─────────────────────────────────────────────────────────
 function TransactionDetailModal({
-  transaction, onClose, onFinalize, onCancel, actionLoading, canProcess,
+  transaction, onClose, onFinalize, onCancel, onAnswer, onPayPart,
+  actionLoading, canProcess, agentId, refreshKey,
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -155,8 +183,10 @@ function TransactionDetailModal({
 
   if (!transaction) return null;
 
-  const canFinalize = transaction.status === "validee";
-  const canCancel   = transaction.status === "en_attente" || transaction.status === "validee";
+  const state       = rowState(transaction);
+  const canFinalize = state.canFinalize;
+  const canCancel   = state.canCancel;
+  const cur         = transaction.to_currency_code || "";
 
   return (
     <ModalShell open={!!transaction} onClose={onClose}>
@@ -179,8 +209,36 @@ function TransactionDetailModal({
 
         {/* Body scrollable */}
         <div className="p-4 space-y-3 flex-1 overflow-y-auto overscroll-contain">
+          {/* Part confiée à cet agent */}
+          {state.part && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 text-sm space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-indigo-900">Votre part</span>
+                <span className={`px-2 py-0.5 rounded-full border text-xs font-medium ${partStatus(state.part.status).className}`}>
+                  {partStatus(state.part.status).label}
+                </span>
+              </div>
+              <p className="text-indigo-900">
+                Envoyez <strong>{fmtMoney(state.part.amount)} {cur}</strong> au {transaction.receiver_phone || "—"} via{" "}
+                {transaction.receiver_method || "—"}
+                {transaction.agent_name ? ` (transaction de ${transaction.agent_name})` : ""}.
+              </p>
+              {state.part.reason && <p className="text-xs text-indigo-700 italic">« {state.part.reason} »</p>}
+            </div>
+          )}
+
+          {/* Agent d'origine : il ne reste rien à payer de son côté */}
+          {state.waitingOthers && (
+            <div className="flex items-start gap-2 bg-violet-50 border border-violet-200 text-violet-800 px-3 py-2 rounded-lg text-xs">
+              <Share2 size={14} className="flex-shrink-0 mt-0.5" />
+              <span>Tout le montant est confié à d'autres agents : la transaction sera effectuée quand ils auront payé leur part.</span>
+            </div>
+          )}
+
+          <PaymentSplitBlock transactionId={transaction.id} viewer="agent" agentId={agentId} refreshKey={refreshKey} />
+
           {/* Avertissement si l'agent ne peut pas traiter */}
-          {!canProcess && canFinalize && (
+          {!canProcess && (canFinalize || state.canPayPart) && (
             <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-700 px-3 py-2 rounded-lg text-xs">
               <ShieldOff size={14} className="flex-shrink-0 mt-0.5" />
               <span>
@@ -238,8 +296,28 @@ function TransactionDetailModal({
         </div>
 
         {/* Actions */}
-        {(canFinalize || canCancel) && (
-          <div className="flex justify-center gap-2 px-4 py-3 border-t border-gray-100 bg-gray-50">
+        {(canFinalize || canCancel || state.canAnswer || state.canPayPart) && (
+          <div className="flex flex-wrap justify-center gap-2 px-4 py-3 border-t border-gray-100 bg-gray-50">
+            {state.canAnswer && (
+              <button
+                onClick={() => onAnswer(transaction)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-600 border border-indigo-300 bg-white rounded-lg hover:bg-indigo-50 transition-colors"
+              >
+                <Share2 size={12} />
+                Accepter / refuser ma part
+              </button>
+            )}
+            {state.canPayPart && (
+              <button
+                onClick={() => canProcess && onPayPart(transaction)}
+                disabled={actionLoading !== null || !canProcess}
+                title={!canProcess ? "Vous n'êtes pas autorisé à traiter des transactions" : "Confirmer que vous avez payé votre part"}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-40"
+              >
+                {actionLoading === "pay" ? <Loader2 size={12} className="animate-spin" /> : <CheckCheck size={12} />}
+                J'ai payé ma part
+              </button>
+            )}
             {canCancel && (
               <button
                 onClick={() => onCancel(transaction)}
@@ -266,7 +344,7 @@ function TransactionDetailModal({
                 {actionLoading === "finalize"
                   ? <Loader2 size={12} className="animate-spin" />
                   : <CheckCheck size={12} />}
-                Effectuer
+                {state.split ? `Payer ma part (${fmtMoney(state.originDue)} ${cur})` : "Effectuer"}
               </button>
             )}
           </div>
@@ -288,7 +366,7 @@ function RedirectionActionModal({
         <div className="flex items-start gap-3 mb-4">
           <Share2 size={22} className="text-indigo-500 flex-shrink-0 mt-0.5" />
           <div>
-            <h3 className="text-base font-semibold text-gray-900">Redirection reçue</h3>
+            <h3 className="text-base font-semibold text-gray-900">Part d'une transaction à payer</h3>
             <p className="text-sm text-gray-500 mt-1">
               Transaction{" "}
               <span className="font-mono font-medium text-indigo-600">
@@ -298,16 +376,32 @@ function RedirectionActionModal({
           </div>
         </div>
 
-        <div className="bg-gray-50 rounded-xl p-3 text-sm space-y-1.5 mb-5">
-          <div className="flex justify-between">
-            <span className="text-gray-500">Raison</span>
-            <span className="font-medium text-gray-800">{redirection.reason || "—"}</span>
+        <div className="bg-gray-50 rounded-xl p-3 text-sm space-y-1.5 mb-3">
+          <div className="flex justify-between gap-3">
+            <span className="text-gray-500">Votre part à verser</span>
+            <span className="font-semibold text-gray-900 text-right">
+              {fmtMoney(redirection.my_part_amount ?? redirection.receive_amount)} {redirection.to_currency_code || ""}
+            </span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-gray-500">Montant reçu</span>
-            <span className="font-semibold text-gray-900">{fmt(redirection.receive_amount)}</span>
+          {toNumber(redirection.my_part_amount) > 0 && toNumber(redirection.my_part_amount) < toNumber(redirection.receive_amount) && (
+            <div className="flex justify-between gap-3">
+              <span className="text-gray-500">Montant total de la transaction</span>
+              <span className="text-gray-800 text-right">{fmtMoney(redirection.receive_amount)} {redirection.to_currency_code || ""}</span>
+            </div>
+          )}
+          <div className="flex justify-between gap-3">
+            <span className="text-gray-500">Bénéficiaire</span>
+            <span className="text-gray-800 text-right">{redirection.receiver_phone || "—"} · {redirection.receiver_method || "—"}</span>
+          </div>
+          <div className="flex justify-between gap-3">
+            <span className="text-gray-500">Raison</span>
+            <span className="font-medium text-gray-800 text-right">{redirection.my_part_reason || redirection.reason || "—"}</span>
           </div>
         </div>
+        <p className="text-xs text-gray-500 mb-5">
+          En acceptant, vous vous engagez à envoyer cette part au bénéficiaire puis à confirmer le paiement
+          (« J'ai payé ma part ») : votre solde sera débité à ce moment. Si vous refusez, la part revient à l'agent d'origine.
+        </p>
 
         <div className="flex justify-end gap-2">
           <button
@@ -339,6 +433,50 @@ function RedirectionActionModal({
       </div>
     </ModalShell>
   );
+}
+
+// ─── Badges d'une ligne : redirigée (ancien modèle), part reçue, répartie ────
+function RowBadges({ t, st }) {
+  return (
+    <>
+      {st.isAway && (
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs bg-orange-100 text-orange-700 border border-orange-200 flex-shrink-0">
+          <Share2 size={9} />
+          Redirigé
+        </span>
+      )}
+      {st.part && (
+        <span
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs border flex-shrink-0 ${partStatus(st.part.status).className}`}
+          title={`Part qui vous est confiée : ${partStatus(st.part.status).label}`}
+        >
+          <Share2 size={9} />
+          Ma part · {partStatus(st.part.status).label.toLowerCase()}
+        </span>
+      )}
+      {st.isOrigin && <SplitBadge tx={t} />}
+    </>
+  );
+}
+
+// ─── Montant à payer par l'agent connecté (sa part, ou le reste s'il est l'origine) ─
+function PartLine({ t, st }) {
+  const cur = t.to_currency_code || "";
+  if (st.part) {
+    return (
+      <p className="text-[11px] text-indigo-700 mt-0.5">
+        Ma part : {fmtMoney(st.part.amount)} {cur}
+      </p>
+    );
+  }
+  if (st.isOrigin && st.split && t.status === "validee") {
+    return (
+      <p className="text-[11px] text-violet-700 mt-0.5">
+        {st.originDue > 0 ? `Reste à payer : ${fmtMoney(st.originDue)} ${cur}` : "En attente des autres agents"}
+      </p>
+    );
+  }
+  return null;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -433,8 +571,10 @@ export default function AgentTransactions() {
   const [actionError, setActionError]     = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
 
-  // can_process de l'agent connecté (récupéré via /agents/me/profile)
+  // can_process et id de l'agent connecté (récupérés via /agents/me/profile)
   const [canProcess, setCanProcess] = useState(false);
+  const [agentId, setAgentId]       = useState(null);
+  const [splitRefresh, setSplitRefresh] = useState(0);
 
   const [pagination, setPagination] = useState({
     page: 1, pages: 1, total: 0, limit: 10,
@@ -449,9 +589,10 @@ export default function AgentTransactions() {
   const [cancelModal, setCancelModal]     = useState({ open: false, transaction: null });
   const [cancelReason, setCancelReason]   = useState("");
 
-  // Redirection reçue
+  // Part redirigée reçue : accepter / refuser, puis « J'ai payé ma part »
   const [redirectionModal, setRedirectionModal]     = useState({ open: false, redirection: null });
   const [redirectionLoading, setRedirectionLoading] = useState(null);
+  const [payModal, setPayModal]                     = useState({ open: false, transaction: null });
 
   // ── Charger le profil de l'agent (pour can_process) ─────────────────────
   const fetchAgentProfile = useCallback(async () => {
@@ -459,6 +600,7 @@ export default function AgentTransactions() {
       const res = await api.get("/agents/me/profile");
       if (res.data?.success) {
         setCanProcess(res.data.data?.can_process ?? false);
+        setAgentId(res.data.data?.id ?? null);
       }
     } catch (err) {
       console.error("Erreur chargement profil agent:", err);
@@ -514,7 +656,15 @@ export default function AgentTransactions() {
   }, [filters, pagination.limit, fetchTransactions]);
 
   // Temps réel (cahier V2 · NOT-05) : la liste se met à jour sans recharger la page
-  const live = useStaffLive(() => fetchTransactions(pagination.page));
+  const live = useStaffLive(() => {
+    fetchTransactions(pagination.page);
+    setSplitRefresh((k) => k + 1);
+  });
+
+  // La modale de détail suit la liste rechargée (parts, statut)
+  const shownTransaction = selectedTransaction
+    ? transactions.find((t) => t.id === selectedTransaction.id) || selectedTransaction
+    : null;
 
   // ── Actions ───────────────────────────────────────────────────────────────
   const handleFinalizeConfirm = async () => {
@@ -523,8 +673,8 @@ export default function AgentTransactions() {
     setActionLoading("finalize");
     setActionError(null);
     try {
-      await api.put(`/transactions/process/${tx.id}`, {});
-      setActionSuccess("Transaction effectuée avec succès !");
+      const res = await api.put(`/transactions/process/${tx.id}`, {});
+      setActionSuccess(res.data?.data?.message || "Transaction effectuée avec succès !");
       setFinalizeModal({ open: false, transaction: null });
       setSelectedTransaction(null);
       fetchTransactions(pagination.page);
@@ -534,6 +684,28 @@ export default function AgentTransactions() {
       setActionLoading(null);
     }
   };
+
+  // « J'ai payé ma part » : le solde de l'agent est débité de sa part (+ frais d'envoi)
+  const handlePayPartConfirm = async () => {
+    const tx = payModal.transaction;
+    if (!tx?.my_part_id || !canProcess) return;
+    setActionLoading("pay");
+    setActionError(null);
+    try {
+      const res = await api.put(`/redirections/${tx.my_part_id}/pay`);
+      setActionSuccess(res.data?.message || "Part payée.");
+      setPayModal({ open: false, transaction: null });
+      setSelectedTransaction(null);
+      fetchTransactions(pagination.page);
+    } catch (err) {
+      setActionError(err.response?.data?.message || "Erreur lors de la confirmation du paiement.");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const openAnswer = (tx) =>
+    setRedirectionModal({ open: true, redirection: { ...tx, redirection_id: tx.my_part_id } });
 
   const handleCancelConfirm = async () => {
     const tx = cancelModal.transaction;
@@ -558,7 +730,7 @@ export default function AgentTransactions() {
     setRedirectionLoading("accept");
     try {
       await api.put(`/redirections/${redirection_id}/accept`);
-      setActionSuccess("Redirection acceptée avec succès.");
+      setActionSuccess("Part acceptée : envoyez-la au bénéficiaire puis confirmez « J'ai payé ma part ».");
       setRedirectionModal({ open: false, redirection: null });
       fetchTransactions(pagination.page);
     } catch (err) {
@@ -572,7 +744,7 @@ export default function AgentTransactions() {
     setRedirectionLoading("reject");
     try {
       await api.put(`/redirections/${redirection_id}/reject`);
-      setActionSuccess("Redirection refusée.");
+      setActionSuccess("Part refusée : elle revient à l'agent d'origine.");
       setRedirectionModal({ open: false, redirection: null });
       fetchTransactions(pagination.page);
     } catch (err) {
@@ -619,11 +791,30 @@ export default function AgentTransactions() {
         open={finalizeModal.open}
         onClose={() => setFinalizeModal({ open: false, transaction: null })}
         onConfirm={handleFinalizeConfirm}
-        title="Confirmer la finalisation"
-        message={`Voulez-vous marquer la transaction ${finalizeModal.transaction?.tracking_code} comme effectuée ? Cette action est irréversible.`}
-        confirmLabel="Oui, effectuer"
+        title={finalizeModal.transaction && isSplit(finalizeModal.transaction) ? "Confirmer le paiement de votre part" : "Confirmer la finalisation"}
+        message={
+          finalizeModal.transaction && isSplit(finalizeModal.transaction)
+            ? `Confirmez-vous avoir envoyé votre part de ${fmtMoney(finalizeModal.transaction.origin_due_amount)} ${finalizeModal.transaction.to_currency_code || ""} au bénéficiaire (${finalizeModal.transaction.tracking_code}) ? Votre solde est débité maintenant ; la transaction sera effectuée quand toutes les parts seront payées.`
+            : `Voulez-vous marquer la transaction ${finalizeModal.transaction?.tracking_code} comme effectuée ? Cette action est irréversible.`
+        }
+        confirmLabel={finalizeModal.transaction && isSplit(finalizeModal.transaction) ? "Oui, j'ai payé" : "Oui, effectuer"}
         confirmColor="green"
         loading={actionLoading === "finalize"}
+      />
+
+      <ConfirmModal
+        open={payModal.open}
+        onClose={() => setPayModal({ open: false, transaction: null })}
+        onConfirm={handlePayPartConfirm}
+        title="Confirmer le paiement de votre part"
+        message={
+          payModal.transaction
+            ? `Confirmez-vous avoir envoyé ${fmtMoney(payModal.transaction.my_part_amount)} ${payModal.transaction.to_currency_code || ""} au ${payModal.transaction.receiver_phone} (${payModal.transaction.receiver_method}) pour ${payModal.transaction.tracking_code} ? Votre solde est débité de ce montant plus les frais d'envoi. Action irréversible.`
+            : ""
+        }
+        confirmLabel="Oui, j'ai payé"
+        confirmColor="green"
+        loading={actionLoading === "pay"}
       />
 
       <ConfirmModal
@@ -653,12 +844,16 @@ export default function AgentTransactions() {
       />
 
       <TransactionDetailModal
-        transaction={selectedTransaction}
+        transaction={shownTransaction}
         onClose={() => setSelectedTransaction(null)}
         onFinalize={(tx) => { setSelectedTransaction(null); openFinalize(tx); }}
         onCancel={(tx) => { setSelectedTransaction(null); openCancel(tx); }}
+        onAnswer={(tx) => { setSelectedTransaction(null); openAnswer(tx); }}
+        onPayPart={(tx) => { setSelectedTransaction(null); setPayModal({ open: true, transaction: tx }); }}
         actionLoading={actionLoading}
         canProcess={canProcess}
+        agentId={agentId}
+        refreshKey={splitRefresh}
       />
 
       {/* ── Toasts ── */}
@@ -925,32 +1120,19 @@ export default function AgentTransactions() {
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {transactions.map((t) => {
-                    const isRedirectedAway        = t.is_redirected_away === true;
-                    const canFinalize             = !isRedirectedAway && t.status === "validee";
-                    const canCancel               = !isRedirectedAway && (t.status === "en_attente" || t.status === "validee");
-                    const isRedirectedIncoming    = !isRedirectedAway && !!t.redirection_id;
-                    const isRedirectedPending     = isRedirectedIncoming && t.redirection_status === "pending";
+                    const st = rowState(t);
+                    const canFinalize = st.canFinalize;
+                    const canCancel   = st.canCancel;
 
                     return (
-                      <tr key={`${t.id}-${isRedirectedAway ? "away" : "mine"}`} className="hover:bg-gray-50 transition-colors">
+                      <tr key={t.id} className="hover:bg-gray-50 transition-colors">
                         <td className="px-4 py-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <Hash size={13} className="text-gray-400" />
                             <span className="font-mono text-blue-600 font-medium text-sm">
                               {t.tracking_code || "N/A"}
                             </span>
-                            {isRedirectedAway && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs bg-orange-100 text-orange-700 border border-orange-200">
-                                <Share2 size={9} />
-                                Redirigé
-                              </span>
-                            )}
-                            {isRedirectedIncoming && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs bg-indigo-100 text-indigo-700 border border-indigo-200">
-                                <Share2 size={9} />
-                                Redirection
-                              </span>
-                            )}
+                            <RowBadges t={t} st={st} />
                           </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
@@ -969,6 +1151,7 @@ export default function AgentTransactions() {
                             <DollarSign size={12} className="text-green-600" />
                             {fmt(t.send_amount)} {t.from_currency_code || ""}
                           </div>
+                          <PartLine t={t} st={st} />
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                           <div
@@ -995,16 +1178,27 @@ export default function AgentTransactions() {
                               <Eye size={15} />
                             </button>
 
-                            {/* Redirection en attente : accepter/refuser */}
-                            {isRedirectedPending && (
+                            {/* Part reçue en attente : accepter / refuser */}
+                            {st.canAnswer && (
                               <button
-                                title="Gérer la redirection reçue"
-                                onClick={() =>
-                                  setRedirectionModal({ open: true, redirection: { ...t, redirection_id: t.redirection_id } })
-                                }
+                                title="Accepter ou refuser la part qui vous est confiée"
+                                onClick={() => openAnswer(t)}
                                 className="p-1.5 rounded-lg text-indigo-500 hover:bg-indigo-50 transition-colors"
                               >
                                 <Share2 size={15} />
+                              </button>
+                            )}
+
+                            {/* Part acceptée : « J'ai payé ma part » */}
+                            {st.canPayPart && (
+                              <button
+                                title={!canProcess ? "Vous n'êtes pas autorisé à traiter des transactions" : `J'ai payé ma part (${fmtMoney(t.my_part_amount)} ${t.to_currency_code || ""})`}
+                                onClick={() => canProcess && setPayModal({ open: true, transaction: t })}
+                                disabled={actionLoading !== null}
+                                className={`p-1.5 rounded-lg text-green-600 hover:bg-green-50 transition-colors
+                                  ${!canProcess ? "opacity-30 cursor-not-allowed" : "disabled:opacity-40"}`}
+                              >
+                                <CheckCheck size={15} />
                               </button>
                             )}
 
@@ -1014,7 +1208,9 @@ export default function AgentTransactions() {
                                 title={
                                   !canProcess
                                     ? "Vous n'êtes pas autorisé à traiter des transactions"
-                                    : "Effectuer la transaction"
+                                    : st.split
+                                      ? `Payer ma part (${fmtMoney(st.originDue)} ${t.to_currency_code || ""})`
+                                      : "Effectuer la transaction"
                                 }
                                 onClick={() => canProcess && openFinalize(t)}
                                 disabled={actionLoading !== null}
@@ -1057,35 +1253,22 @@ export default function AgentTransactions() {
           {/* ── CARTES mobile ── */}
           <div className="md:hidden space-y-3">
             {transactions.map((t) => {
-              const isRedirectedAway        = t.is_redirected_away === true;
-              const canFinalize             = !isRedirectedAway && t.status === "validee";
-              const canCancel               = !isRedirectedAway && (t.status === "en_attente" || t.status === "validee");
-              const isRedirectedIncoming    = !isRedirectedAway && !!t.redirection_id;
-              const isRedirectedPending     = isRedirectedIncoming && t.redirection_status === "pending";
+              const st = rowState(t);
+              const canFinalize = st.canFinalize;
+              const canCancel   = st.canCancel;
 
               return (
                 <div
-                  key={`${t.id}-${isRedirectedAway ? "away" : "mine"}`}
-                  className="bg-white rounded-xl shadow-sm p-3 border border-gray-200"
+                  key={t.id}
+                  className={`bg-white rounded-xl shadow-sm p-3 border ${st.part || st.split ? "border-violet-300" : "border-gray-200"}`}
                 >
                   <div className="flex justify-between items-start mb-3">
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                       <Hash size={13} className="text-blue-600 flex-shrink-0" />
                       <span className="font-mono text-blue-600 font-medium text-sm truncate">
                         {t.tracking_code || "N/A"}
                       </span>
-                      {isRedirectedAway && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs bg-orange-100 text-orange-700 border border-orange-200 flex-shrink-0">
-                          <Share2 size={9} />
-                          Redirigé
-                        </span>
-                      )}
-                      {isRedirectedIncoming && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs bg-indigo-100 text-indigo-700 border border-indigo-200 flex-shrink-0">
-                          <Share2 size={9} />
-                          Redirection
-                        </span>
-                      )}
+                      <RowBadges t={t} st={st} />
                     </div>
                     <div
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${getStatusColor(t.status)} flex-shrink-0 ml-2`}
@@ -1113,6 +1296,7 @@ export default function AgentTransactions() {
                         </span>
                       )}
                     </div>
+                    <PartLine t={t} st={st} />
                     <div className="flex items-center gap-2">
                       <CreditCard size={11} className="text-gray-400 flex-shrink-0" />
                       <span className="text-xs bg-gray-100 px-1.5 py-0.5 rounded text-gray-700">
@@ -1141,15 +1325,26 @@ export default function AgentTransactions() {
                       <Eye size={15} />
                     </button>
 
-                    {isRedirectedPending && (
+                    {st.canAnswer && (
                       <button
-                        onClick={() =>
-                          setRedirectionModal({ open: true, redirection: { ...t, redirection_id: t.redirection_id } })
-                        }
+                        onClick={() => openAnswer(t)}
                         className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-indigo-600 border border-indigo-300 rounded-lg hover:bg-indigo-50 transition-colors"
                       >
                         <Share2 size={13} />
-                        Redirection
+                        Ma part
+                      </button>
+                    )}
+
+                    {st.canPayPart && (
+                      <button
+                        onClick={() => canProcess && setPayModal({ open: true, transaction: t })}
+                        disabled={actionLoading !== null}
+                        title={!canProcess ? "Traitement non autorisé" : ""}
+                        className={`flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors
+                          ${!canProcess ? "opacity-30 cursor-not-allowed" : "disabled:opacity-40"}`}
+                      >
+                        <CheckCheck size={13} />
+                        J'ai payé ma part
                       </button>
                     )}
 
@@ -1162,7 +1357,7 @@ export default function AgentTransactions() {
                           ${!canProcess ? "opacity-30 cursor-not-allowed" : "disabled:opacity-40"}`}
                       >
                         <CheckCheck size={13} />
-                        Effectuer
+                        {st.split ? "Payer ma part" : "Effectuer"}
                       </button>
                     )}
 

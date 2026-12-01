@@ -39,8 +39,11 @@ export default function HistoryList() {
     agent_created: { icon: UserPlus, color: "bg-teal-100 text-teal-600" },
     agent_updated: { icon: UserCog, color: "bg-amber-100 text-amber-600" },
     agent_deleted: { icon: UserCog, color: "bg-rose-100 text-rose-600" },
+    redirection_created: { icon: ArrowRightLeft, color: "bg-indigo-100 text-indigo-600" },
     redirection_accepted: { icon: CheckCircle, color: "bg-green-100 text-green-600" },
     redirection_rejected: { icon: X, color: "bg-red-100 text-red-600" },
+    redirection_cancelled: { icon: X, color: "bg-gray-100 text-gray-600" },
+    transaction_part_paid: { icon: DollarSign, color: "bg-green-100 text-green-600" },
     default: { icon: Clock, color: "bg-gray-100 text-gray-600" }
   };
 
@@ -68,8 +71,11 @@ export default function HistoryList() {
       agent_created: "Création Agent",
       agent_updated: "Modification Agent",
       agent_deleted: "Suppression Agent",
+      redirection_created: "Redirection (part confiée)",
       redirection_accepted: "Redirection Acceptée",
-      redirection_rejected: "Redirection Rejetée"
+      redirection_rejected: "Redirection Rejetée",
+      redirection_cancelled: "Redirection Retirée",
+      transaction_part_paid: "Part Payée"
     };
     return titles[actionType] || actionType.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
   };
@@ -230,7 +236,8 @@ export default function HistoryList() {
   const actionTypes = [
     'rate_created', 'rate_updated', 'rate_deleted', 'rate_status_changed',
     'transaction_created', 'transaction_validated', 'transaction_cancelled', 'transaction_expired',
-    'client_validation', 'transaction_redirected', 'redirection_accepted', 'redirection_rejected',
+    'client_validation', 'transaction_redirected', 'redirection_created', 'redirection_accepted', 'redirection_rejected',
+    'redirection_cancelled', 'transaction_part_paid',
     'agent_created', 'agent_updated', 'agent_deleted'
   ];
 

@@ -65,6 +65,7 @@ const MARKERS = {
   "006_profit_rules.sql": `SELECT to_regclass('public.transaction_profits') IS NOT NULL`,
   "007_notification_settings.sql": `SELECT to_regclass('public.staff_notification_settings') IS NOT NULL`,
   "008_agent_any_country.sql": `SELECT position('a.country_id' IN prosrc) = 0 FROM pg_proc WHERE proname = 'create_transaction'`,
+  "009_multi_redirections.sql": `SELECT to_regclass('public.transaction_payouts') IS NOT NULL`,
 };
 
 const ask = (q) =>

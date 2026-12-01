@@ -165,50 +165,42 @@ const Transaction = {
   const filterSQL = filterClauses.join(" ");
 
   // ── Requête principale ────────────────────────────────────────────────────
-  // Une seule requête qui couvre les 3 cas :
-  //   A) Transaction assignée à l'agent sans aucune redirection   → badge aucun
-  //   B) Transaction assignée à l'agent VIA redirection acceptée  → badge indigo "Redirection"
-  //   C) Transaction que l'agent a redirigée vers un autre        → badge orange "Redirigé"
-  //
-  // On joint directement sur transactions (pas la vue) pour avoir assigned_agent_id,
-  // puis on enrichit avec les colonnes de v_transaction_details via JOIN.
-  //
-  // redir_received = la redirection la plus récente reçue par cet agent (to_agent_id)
-  // redir_sent     = la redirection la plus récente envoyée par cet agent (from_agent_id)
-
+  // Multi-redirection (migration 009) : le montant à verser peut être réparti
+  // entre plusieurs agents. L'agent voit :
+  //   A) les transactions dont il est l'agent d'origine (assigned_agent_id),
+  //      avec la répartition (v_transaction_split : reste à payer, parts…) ;
+  //   B) celles dont une part lui est confiée (my_part_*) ;
+  //   C) ancien modèle : celles qu'il a redirigées entièrement → « Redirigé ».
   const baseQuery = `
     SELECT
       vtd.*,
-      redir_received.id        AS redirection_id,
-      redir_received.status    AS redirection_status,
-      (redir_sent.id IS NOT NULL AND t.assigned_agent_id <> $1) AS is_redirected_away
+      (t.assigned_agent_id = $1)            AS is_origin,
+      s.parts_count, s.pending_parts, s.accepted_parts, s.paid_parts,
+      s.redirected_amount, s.paid_amount, s.origin_paid_amount, s.origin_due_amount,
+      mp.id                                 AS my_part_id,
+      mp.status                             AS my_part_status,
+      mp.redirected_amount                  AS my_part_amount,
+      mp.reason                             AS my_part_reason,
+      (t.assigned_agent_id <> $1 AND mp.id IS NULL) AS is_redirected_away
     FROM transactions t
     JOIN v_transaction_details vtd ON vtd.id = t.id
+    JOIN v_transaction_split s     ON s.transaction_id = t.id
 
-    -- Redirection reçue par cet agent (il est to_agent_id)
+    -- Part confiée à cet agent
     LEFT JOIN LATERAL (
-      SELECT r.id, r.status
+      SELECT r.id, r.status, r.redirected_amount, r.reason
       FROM redirections r
       WHERE r.transaction_id = t.id
         AND r.to_agent_id    = $1
-        AND r.status         IN ('pending', 'accepted')
+        AND r.status         IN ('pending', 'accepted', 'paid')
       ORDER BY r.created_at DESC
       LIMIT 1
-    ) redir_received ON true
-
-    -- Redirection envoyée par cet agent (il est from_agent_id)
-    LEFT JOIN LATERAL (
-      SELECT r.id
-      FROM redirections r
-      WHERE r.transaction_id = t.id
-        AND r.from_agent_id  = $1
-      ORDER BY r.created_at DESC
-      LIMIT 1
-    ) redir_sent ON true
+    ) mp ON true
 
     WHERE (
-      t.assigned_agent_id = $1          -- assigné directement ou après acceptation
-      OR redir_sent.id IS NOT NULL       -- a redirigé cette transaction
+      t.assigned_agent_id = $1
+      OR mp.id IS NOT NULL
+      OR EXISTS (SELECT 1 FROM redirections r2 WHERE r2.transaction_id = t.id AND r2.from_agent_id = $1)
     )
     ${filterSQL}
   `;
@@ -237,48 +229,47 @@ const Transaction = {
 
   findAll: async (filters = {}, page = 1, limit = 10) => {
   const offset = (page - 1) * limit;
-  let countQuery = `SELECT COUNT(*) as total FROM v_transaction_details WHERE 1=1`;
-  let dataQuery = `SELECT * FROM v_transaction_details WHERE 1=1`;
   const filterValues = []; // uniquement pour les filtres
-  let paramIndex = 1;
+  const where = [];
+  const param = (value) => {
+    filterValues.push(value);
+    return `$${filterValues.length}`;
+  };
 
-  if (filters.status) {
-    countQuery += ` AND status = $${paramIndex}`;
-    dataQuery += ` AND status = $${paramIndex}`;
-    filterValues.push(filters.status);
-    paramIndex++;
-  }
+  if (filters.status) where.push(`v.status = ${param(filters.status)}`);
 
   if (filters.agent_id) {
-    countQuery += ` AND agent_id = $${paramIndex}`;
-    dataQuery += ` AND agent_id = $${paramIndex}`;
-    filterValues.push(filters.agent_id);
-    paramIndex++;
+    // Agent d'origine, ou agent à qui une part est confiée (multi-redirection)
+    const p = param(filters.agent_id);
+    where.push(`(v.agent_id = ${p} OR EXISTS (
+      SELECT 1 FROM redirections r
+      WHERE r.transaction_id = v.id AND r.to_agent_id = ${p}
+        AND r.status IN ('pending', 'accepted', 'paid')))`);
   }
 
-  if (filters.from_date) {
-    countQuery += ` AND created_at >= $${paramIndex}`;
-    dataQuery += ` AND created_at >= $${paramIndex}`;
-    filterValues.push(filters.from_date);
-    paramIndex++;
-  }
+  if (filters.from_date) where.push(`v.created_at >= ${param(filters.from_date)}`);
+  if (filters.to_date) where.push(`v.created_at <= ${param(filters.to_date)}`);
 
-  if (filters.to_date) {
-    countQuery += ` AND created_at <= $${paramIndex}`;
-    dataQuery += ` AND created_at <= $${paramIndex}`;
-    filterValues.push(filters.to_date);
-    paramIndex++;
-  }
+  const whereSQL = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
   // Requête de comptage avec uniquement les filtres
-  const countResult = await db.query(countQuery, filterValues);
+  const countResult = await db.query(`SELECT COUNT(*) AS total FROM v_transaction_details v ${whereSQL}`, filterValues);
   const total = parseInt(countResult.rows[0].total, 10);
 
-  // Ajout de la pagination à la requête de données
-  dataQuery += ` ORDER BY created_at DESC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
-  const dataValues = [...filterValues, limit, offset]; // filtres + pagination
-  const dataResult = await db.query(dataQuery, dataValues);
-  
+  // Données + répartition du paiement (parts redirigées, reste de l'agent d'origine)
+  const n = filterValues.length;
+  const dataResult = await db.query(
+    `SELECT v.*,
+            s.parts_count, s.pending_parts, s.accepted_parts, s.paid_parts,
+            s.redirected_amount, s.paid_amount, s.origin_paid_amount, s.origin_due_amount
+     FROM v_transaction_details v
+     JOIN v_transaction_split s ON s.transaction_id = v.id
+     ${whereSQL}
+     ORDER BY v.created_at DESC
+     LIMIT $${n + 1} OFFSET $${n + 2}`,
+    [...filterValues, limit, offset]
+  );
+
   return {
     rows: dataResult.rows,
     total,
@@ -382,6 +373,15 @@ const Transaction = {
         throw new Error("Transaction non annulable");
       }
 
+      // Multi-redirection : une part déjà versée au bénéficiaire rend l'annulation impossible
+      const paid = await client.query(
+        `SELECT 1 FROM transaction_payouts WHERE transaction_id = $1 LIMIT 1`,
+        [id]
+      );
+      if (paid.rows.length > 0) {
+        throw new Error("Une partie du montant a déjà été versée au bénéficiaire : la transaction ne peut plus être annulée");
+      }
+
       const result = await client.query(
         `UPDATE transactions
          SET status = 'annulee',
@@ -389,6 +389,14 @@ const Transaction = {
              updated_at = NOW()
          WHERE id = $1
          RETURNING *`,
+        [id]
+      );
+
+      // Les parts redirigées pas encore payées tombent avec la transaction
+      await client.query(
+        `UPDATE redirections
+         SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW()
+         WHERE transaction_id = $1 AND status IN ('pending', 'accepted')`,
         [id]
       );
 

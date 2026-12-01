@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import api from "../../api/axios";
+import useStaffLive from "../../realtime/useStaffLive";
 import {
   Search,
   Filter,
@@ -26,7 +27,15 @@ import {
   User,
   MessageSquare,
   MapPin,
+  Phone,
 } from "lucide-react";
+import { fmtMoney, toNumber } from "../../components/staff/split";
+
+// Multi-redirection : une redirection = une part du montant à verser au bénéficiaire.
+//   pending → accepted (« à payer ») → paid ; ou rejected / cancelled (retirée)
+const canPay = (r) => r?.status === "accepted" && r?.transaction_status === "validee";
+const canAnswer = (r) => r?.status === "pending" && r?.transaction_status === "validee";
+const money = (amount, r) => `${fmtMoney(amount)} ${r?.to_currency_code || ""}`.trim();
 
 // ─── Enveloppe commune des modales ───────────────────────────────────────────
 // Rendue via un portail sur document.body : indispensable, car un ancêtre
@@ -117,10 +126,11 @@ function ConfirmModal({
 }
 
 // ─── Modal de détail de redirection ──────────────────────────────────────────
-function RedirectionDetailModal({ redirection, onClose, onAccept, onReject, actionLoading }) {
+function RedirectionDetailModal({ redirection, onClose, onAccept, onReject, onPay, actionLoading }) {
   if (!redirection) return null;
 
-  const isPending = redirection.status === "pending";
+  const isPending = canAnswer(redirection);
+  const isPayable = canPay(redirection);
 
   return (
     <ModalShell open={!!redirection} onClose={onClose}>
@@ -143,17 +153,32 @@ function RedirectionDetailModal({ redirection, onClose, onAccept, onReject, acti
 
         {/* Body */}
         <div className="p-4 space-y-3 flex-1 overflow-y-auto overscroll-contain">
+          {/* Ce que l'agent doit faire */}
+          <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 text-sm text-indigo-900">
+            Votre part : <strong>{money(redirection.redirected_amount, redirection)}</strong> à envoyer au{" "}
+            <strong>{redirection.receiver_phone || "—"}</strong> via {redirection.receiver_method || "—"}
+            {redirection.to_country ? ` (${redirection.to_country})` : ""}.
+            {toNumber(redirection.redirected_amount) < toNumber(redirection.receive_amount) && (
+              <span className="block text-xs text-indigo-700 mt-1">
+                Montant total de la transaction : {money(redirection.receive_amount, redirection)} — le reste est payé par d'autres agents.
+              </span>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
-            <InfoItem label="De (agent)" value={redirection.from_agent_name} />
+            <InfoItem label="De (agent d'origine)" value={redirection.from_agent_name} />
             <InfoItem label="Email agent" value={redirection.from_agent_email} />
-            <InfoItem
-              label="Montant envoyé"
-              value={redirection.send_amount ? `${fmt(redirection.send_amount)}` : "—"}
-            />
-            <InfoItem
-              label="Montant redirigé"
-              value={redirection.redirected_amount ? `${fmt(redirection.redirected_amount)}` : "—"}
-            />
+            <InfoItem label="Votre part" value={money(redirection.redirected_amount, redirection)} />
+            <InfoItem label="Total de la transaction" value={money(redirection.receive_amount, redirection)} />
+            {redirection.status === "paid" && (
+              <InfoItem
+                label="Débité de votre solde"
+                value={redirection.total_debit_amount
+                  ? `${money(redirection.total_debit_amount, redirection)} (dont ${fmtMoney(redirection.sending_fee_amount)} de frais)`
+                  : "—"}
+              />
+            )}
+            {redirection.paid_at && <InfoItem label="Payée le" value={fmtDate(redirection.paid_at)} />}
             <InfoItem
               label="Statut redirection"
               value={translateRedirectionStatus(redirection.status)}
@@ -174,6 +199,20 @@ function RedirectionDetailModal({ redirection, onClose, onAccept, onReject, acti
             )}
           </div>
         </div>
+
+        {/* Part acceptée : confirmer le paiement */}
+        {isPayable && (
+          <div className="flex justify-center gap-2 px-4 py-3 border-t border-gray-100 bg-gray-50">
+            <button
+              onClick={() => onPay(redirection)}
+              disabled={actionLoading !== null}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50"
+            >
+              {actionLoading === "pay" ? <Loader2 size={12} className="animate-spin" /> : <CheckCheck size={12} />}
+              J'ai payé ma part
+            </button>
+          </div>
+        )}
 
         {/* Actions — uniquement si pending */}
         {isPending && (
@@ -227,14 +266,6 @@ function InfoItem({ label, value, colored, status, statusType = "redirection" })
   );
 }
 
-const fmt = (amount) => {
-  if (!amount || isNaN(amount)) return "0.00";
-  return new Intl.NumberFormat("fr-FR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
-};
-
 const fmtDate = (d) => {
   if (!d) return "N/A";
   return new Date(d).toLocaleDateString("fr-FR", {
@@ -253,8 +284,10 @@ const fmtDateShort = (d) => {
 function translateRedirectionStatus(status) {
   const map = {
     pending: "En attente",
-    accepted: "Acceptée",
+    accepted: "Acceptée · à payer",
+    paid: "Payée",
     rejected: "Refusée",
+    cancelled: "Retirée",
   };
   return map[status] || status || "Inconnu";
 }
@@ -273,8 +306,10 @@ function translateTransactionStatus(status) {
 
 function getRedirectionStatusColor(status) {
   switch (status) {
-    case "accepted":
+    case "paid":
       return "bg-green-100 text-green-800 border-green-200";
+    case "accepted":
+      return "bg-blue-100 text-blue-800 border-blue-200";
     case "pending":
       return "bg-yellow-100 text-yellow-800 border-yellow-200";
     case "rejected":
@@ -299,12 +334,16 @@ function getTransactionStatusColor(status) {
 
 function getRedirectionStatusIcon(status) {
   switch (status) {
+    case "paid":
+      return <CheckCheck size={14} className="text-green-600" />;
     case "accepted":
-      return <CheckCircle size={14} className="text-green-600" />;
+      return <CheckCircle size={14} className="text-blue-600" />;
     case "pending":
       return <Clock size={14} className="text-yellow-600" />;
     case "rejected":
       return <XCircle size={14} className="text-red-600" />;
+    case "cancelled":
+      return <Ban size={14} className="text-gray-500" />;
     default:
       return <AlertCircle size={14} className="text-gray-600" />;
   }
@@ -326,6 +365,7 @@ export default function AgentRedirections() {
   // Modales de confirmation rapide (depuis la liste)
   const [acceptModal, setAcceptModal] = useState({ open: false, redirection: null });
   const [rejectModal, setRejectModal] = useState({ open: false, redirection: null });
+  const [payModal, setPayModal]       = useState({ open: false, redirection: null });
 
   // ── Charger les redirections ──────────────────────────────────────────────
   const fetchRedirections = useCallback(async () => {
@@ -363,7 +403,7 @@ export default function AgentRedirections() {
     setActionError(null);
     try {
       await api.put(`/redirections/${redirection_id}/accept`);
-      setActionSuccess("Redirection acceptée avec succès.");
+      setActionSuccess("Part acceptée : envoyez-la au bénéficiaire puis confirmez « J'ai payé ma part ».");
       setAcceptModal({ open: false, redirection: null });
       setSelectedRedirection(null);
       fetchRedirections();
@@ -379,7 +419,7 @@ export default function AgentRedirections() {
     setActionError(null);
     try {
       await api.put(`/redirections/${redirection_id}/reject`);
-      setActionSuccess("Redirection refusée.");
+      setActionSuccess("Part refusée : elle revient à l'agent d'origine.");
       setRejectModal({ open: false, redirection: null });
       setSelectedRedirection(null);
       fetchRedirections();
@@ -389,6 +429,33 @@ export default function AgentRedirections() {
       setActionLoading(null);
     }
   };
+
+  // « J'ai payé ma part » : le solde est débité de la part + frais d'envoi
+  const handlePay = async (redirection) => {
+    if (!redirection) return;
+    setActionLoading("pay");
+    setActionError(null);
+    try {
+      const res = await api.put(`/redirections/${redirection.id}/pay`);
+      setActionSuccess(res.data?.message || "Part payée.");
+      setPayModal({ open: false, redirection: null });
+      setSelectedRedirection(null);
+      fetchRedirections();
+    } catch (err) {
+      setActionError(err.response?.data?.message || "Erreur lors de la confirmation du paiement.");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const openPay = (redirection) => {
+    setSelectedRedirection(null);
+    setActionError(null);
+    setPayModal({ open: true, redirection });
+  };
+
+  // Temps réel : parts créées, retirées, payées… (useStaffLive écoute redirection:update)
+  useStaffLive(() => fetchRedirections());
 
   const openAcceptFromDetail = (id) => {
     setSelectedRedirection(null);
@@ -428,8 +495,8 @@ export default function AgentRedirections() {
         open={acceptModal.open}
         onClose={() => setAcceptModal({ open: false, redirectionId: null })}
         onConfirm={() => handleAccept(acceptModal.redirectionId)}
-        title="Accepter la redirection"
-        message="Voulez-vous accepter cette redirection ? La transaction vous sera assignée."
+        title="Accepter cette part"
+        message="Vous vous engagez à envoyer cette part au bénéficiaire, puis à confirmer le paiement (« J'ai payé ma part ») : votre solde sera débité à ce moment."
         confirmLabel="Oui, accepter"
         confirmColor="green"
         loading={actionLoading === "accept"}
@@ -439,11 +506,26 @@ export default function AgentRedirections() {
         open={rejectModal.open}
         onClose={() => setRejectModal({ open: false, redirectionId: null })}
         onConfirm={() => handleReject(rejectModal.redirectionId)}
-        title="Refuser la redirection"
-        message="Voulez-vous refuser cette redirection ? La transaction restera à l'agent initial."
+        title="Refuser cette part"
+        message="Voulez-vous refuser cette part ? Elle reviendra à l'agent d'origine."
         confirmLabel="Oui, refuser"
         confirmColor="red"
         loading={actionLoading === "reject"}
+      />
+
+      <ConfirmModal
+        open={payModal.open}
+        onClose={() => setPayModal({ open: false, redirection: null })}
+        onConfirm={() => handlePay(payModal.redirection)}
+        title="Confirmer le paiement de votre part"
+        message={
+          payModal.redirection
+            ? `Confirmez-vous avoir envoyé ${money(payModal.redirection.redirected_amount, payModal.redirection)} au ${payModal.redirection.receiver_phone} (${payModal.redirection.receiver_method}) pour ${payModal.redirection.tracking_code} ? Votre solde est débité de ce montant plus les frais d'envoi. Action irréversible.`
+            : ""
+        }
+        confirmLabel="Oui, j'ai payé"
+        confirmColor="green"
+        loading={actionLoading === "pay"}
       />
 
       <RedirectionDetailModal
@@ -451,6 +533,7 @@ export default function AgentRedirections() {
         onClose={() => setSelectedRedirection(null)}
         onAccept={openAcceptFromDetail}
         onReject={openRejectFromDetail}
+        onPay={openPay}
         actionLoading={actionLoading}
       />
 
@@ -483,7 +566,7 @@ export default function AgentRedirections() {
               <span className="truncate">Mes Redirections</span>
             </h1>
             <p className="text-xs sm:text-sm text-gray-600 mt-1">
-              Redirections reçues d'autres agents pour traitement
+              Parts de transactions qui vous sont confiées : acceptez-les, payez le bénéficiaire, puis confirmez
             </p>
           </div>
 
@@ -496,9 +579,15 @@ export default function AgentRedirections() {
               </span>
             )}
             {counts.accepted > 0 && (
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-800 border border-green-200">
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 border border-blue-200">
                 <CheckCircle size={11} />
-                {counts.accepted} acceptée{counts.accepted > 1 ? "s" : ""}
+                {counts.accepted} à payer
+              </span>
+            )}
+            {counts.paid > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-800 border border-green-200">
+                <CheckCheck size={11} />
+                {counts.paid} payée{counts.paid > 1 ? "s" : ""}
               </span>
             )}
             {counts.rejected > 0 && (
@@ -548,8 +637,10 @@ export default function AgentRedirections() {
                 >
                   <option value="">Tous les statuts</option>
                   <option value="pending">En attente</option>
-                  <option value="accepted">Acceptée</option>
+                  <option value="accepted">Acceptée · à payer</option>
+                  <option value="paid">Payée</option>
                   <option value="rejected">Refusée</option>
+                  <option value="cancelled">Retirée</option>
                 </select>
               </div>
             </div>
@@ -661,7 +752,10 @@ export default function AgentRedirections() {
                       De l'agent
                     </th>
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Montant redirigé
+                      Votre part
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Bénéficiaire
                     </th>
                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Raison
@@ -679,7 +773,7 @@ export default function AgentRedirections() {
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {redirections.map((r) => {
-                    const isPending = r.status === "pending";
+                    const isPending = canAnswer(r);
                     return (
                       <tr key={r.id} className="hover:bg-gray-50 transition-colors">
                         {/* Transaction */}
@@ -708,7 +802,18 @@ export default function AgentRedirections() {
                         <td className="px-4 py-3 whitespace-nowrap">
                           <div className="flex items-center gap-1 font-semibold text-gray-900 text-sm">
                             <DollarSign size={12} className="text-green-600" />
-                            {fmt(r.redirected_amount)}
+                            {money(r.redirected_amount, r)}
+                          </div>
+                          {toNumber(r.redirected_amount) < toNumber(r.receive_amount) && (
+                            <p className="text-[11px] text-gray-500">sur {money(r.receive_amount, r)}</p>
+                          )}
+                        </td>
+
+                        {/* Bénéficiaire */}
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="flex flex-col text-sm">
+                            <span className="text-gray-900">{r.receiver_phone || "—"}</span>
+                            <span className="text-xs text-gray-400">{r.receiver_method || ""}</span>
                           </div>
                         </td>
 
@@ -779,6 +884,19 @@ export default function AgentRedirections() {
                                 <Ban size={15} />
                               </button>
                             )}
+
+                            {/* Part acceptée : « J'ai payé ma part » */}
+                            {canPay(r) && (
+                              <button
+                                title="J'ai payé ma part"
+                                onClick={() => openPay(r)}
+                                disabled={actionLoading !== null}
+                                className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-40"
+                              >
+                                <CheckCheck size={13} />
+                                J'ai payé
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -792,7 +910,7 @@ export default function AgentRedirections() {
           {/* ── CARTES mobile ── */}
           <div className="md:hidden space-y-3">
             {redirections.map((r) => {
-              const isPending = r.status === "pending";
+              const isPending = canAnswer(r);
               return (
                 <div
                   key={r.id}
@@ -826,8 +944,16 @@ export default function AgentRedirections() {
                     <div className="flex items-center gap-2">
                       <DollarSign size={11} className="text-green-600 flex-shrink-0" />
                       <span className="font-semibold text-gray-900 text-sm">
-                        {fmt(r.redirected_amount)}
+                        {money(r.redirected_amount, r)}
                       </span>
+                      {toNumber(r.redirected_amount) < toNumber(r.receive_amount) && (
+                        <span className="text-xs text-gray-500">sur {money(r.receive_amount, r)}</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Phone size={11} className="text-gray-400 flex-shrink-0" />
+                      <span className="text-xs text-gray-900">{r.receiver_phone || "—"}</span>
+                      <span className="text-xs text-gray-400">{r.receiver_method || ""}</span>
                     </div>
                     {r.reason && (
                       <div className="flex items-start gap-2">
@@ -876,6 +1002,17 @@ export default function AgentRedirections() {
                           Refuser
                         </button>
                       </>
+                    )}
+
+                    {canPay(r) && (
+                      <button
+                        onClick={() => openPay(r)}
+                        disabled={actionLoading !== null}
+                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-40"
+                      >
+                        <CheckCheck size={13} />
+                        J'ai payé ma part
+                      </button>
                     )}
                   </div>
                 </div>
