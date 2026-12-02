@@ -63,3 +63,71 @@ html[data-season="halloween"] .mc-logo::after {
   .mc-bat { display: none; }
   .mc-spider { animation: none; }
 }
+
+/* ── Noël (seasonal/ChristmasDecor.jsx) ──────────────────────────────────── */
+/* Flocon : tombe du haut en bas (--dur), en se balançant (--sway) */
+.mc-flake {
+  position: absolute;
+  top: -16px;
+  left: var(--x);
+  animation: mc-snowfall var(--dur) linear var(--delay) infinite;
+  will-change: transform;
+}
+.mc-flake > span {
+  animation: mc-sway var(--sway-dur) ease-in-out var(--delay) infinite alternate;
+}
+@keyframes mc-snowfall {
+  to { transform: translateY(calc(100vh + 32px)); }
+}
+@keyframes mc-sway {
+  from { transform: translateX(calc(var(--sway) * -1)); }
+  to   { transform: translateX(var(--sway)); }
+}
+
+/* Traîneau : traverse l'écran en ~30 % du cycle, hors champ le reste du temps */
+.mc-sleigh {
+  position: absolute;
+  left: 0;
+  top: 13%;
+  transform: translateX(-110%);
+  animation: mc-sleigh-fly 45s linear 4s infinite;
+}
+.mc-sleigh > svg {
+  animation: mc-sleigh-bob 1.4s ease-in-out infinite alternate;
+}
+@keyframes mc-sleigh-fly {
+  0%   { transform: translate(-110%, 34px); }
+  30%  { transform: translate(calc(100vw + 10%), -26px); }
+  100% { transform: translate(calc(100vw + 10%), -26px); }
+}
+@keyframes mc-sleigh-bob {
+  from { transform: translateY(-3px) rotate(-2deg); }
+  to   { transform: translateY(3px) rotate(1deg); }
+}
+
+/* Ampoules de la guirlande qui scintillent */
+.mc-bulb { animation: mc-twinkle 1.8s ease-in-out infinite; }
+@keyframes mc-twinkle {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}
+
+/* Bonnet de Père Noël sur les logos MoveCash */
+html[data-season="christmas"] .mc-logo::after {
+  content: "";
+  position: absolute;
+  top: -40%;
+  left: -16%;
+  width: 80%;
+  height: 62%;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 48'%3E%3Cpath d='M8 38C10 20 24 6 44 8c10 1 15 9 13 19-3-6-9-9-15-7-8 3-10 11-10 18Z' fill='%23dc2626'/%3E%3Crect x='3' y='33' width='40' height='11' rx='5.5' fill='%23fff'/%3E%3Ccircle cx='56' cy='30' r='6' fill='%23fff'/%3E%3C/svg%3E") no-repeat center / contain;
+  transform: rotate(-22deg);
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.25));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-flake,
+  .mc-sleigh { display: none; }
+  .mc-bulb { animation: none; }
+}
