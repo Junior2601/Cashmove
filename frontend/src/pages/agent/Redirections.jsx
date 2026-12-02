@@ -28,6 +28,7 @@ import {
   MessageSquare,
   MapPin,
   Phone,
+  ShieldOff,
 } from "lucide-react";
 import { fmtMoney, toNumber } from "../../components/staff/split";
 
@@ -36,6 +37,9 @@ import { fmtMoney, toNumber } from "../../components/staff/split";
 const canPay = (r) => r?.status === "accepted" && r?.transaction_status === "validee";
 const canAnswer = (r) => r?.status === "pending" && r?.transaction_status === "validee";
 const money = (amount, r) => `${fmtMoney(amount)} ${r?.to_currency_code || ""}`.trim();
+
+// Un agent non validé (can_process = false) peut accepter une part, mais pas confirmer son paiement
+const NOT_VALIDATED = "Votre compte n'est pas encore validé : un administrateur doit vous autoriser à traiter avant que vous puissiez confirmer un paiement";
 
 // ─── Enveloppe commune des modales ───────────────────────────────────────────
 // Rendue via un portail sur document.body : indispensable, car un ancêtre
@@ -126,7 +130,7 @@ function ConfirmModal({
 }
 
 // ─── Modal de détail de redirection ──────────────────────────────────────────
-function RedirectionDetailModal({ redirection, onClose, onAccept, onReject, onPay, actionLoading }) {
+function RedirectionDetailModal({ redirection, onClose, onAccept, onReject, onPay, actionLoading, canProcess }) {
   if (!redirection) return null;
 
   const isPending = canAnswer(redirection);
@@ -202,11 +206,20 @@ function RedirectionDetailModal({ redirection, onClose, onAccept, onReject, onPa
 
         {/* Part acceptée : confirmer le paiement */}
         {isPayable && (
-          <div className="flex justify-center gap-2 px-4 py-3 border-t border-gray-100 bg-gray-50">
+          <div className="flex flex-col items-center gap-2 px-4 py-3 border-t border-gray-100 bg-gray-50">
+            {canProcess === false && (
+              <p className="flex items-start gap-2 text-xs text-amber-700">
+                <ShieldOff size={14} className="flex-shrink-0 mt-0.5" />
+                <span>{NOT_VALIDATED}.</span>
+              </p>
+            )}
             <button
-              onClick={() => onPay(redirection)}
+              onClick={() => canProcess && onPay(redirection)}
               disabled={actionLoading !== null}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50"
+              aria-disabled={!canProcess}
+              title={canProcess ? "Confirmer que vous avez payé votre part" : NOT_VALIDATED}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg transition-colors
+                ${canProcess ? "hover:bg-green-700 disabled:opacity-50" : "opacity-30 cursor-not-allowed"}`}
             >
               {actionLoading === "pay" ? <Loader2 size={12} className="animate-spin" /> : <CheckCheck size={12} />}
               J'ai payé ma part
@@ -367,6 +380,20 @@ export default function AgentRedirections() {
   const [rejectModal, setRejectModal] = useState({ open: false, redirection: null });
   const [payModal, setPayModal]       = useState({ open: false, redirection: null });
 
+  // Agent validé (can_process) ? null tant que le profil n'est pas chargé
+  const [canProcess, setCanProcess] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get("/agents/me/profile")
+      .then((res) => !cancelled && setCanProcess(res.data?.data?.can_process === true))
+      .catch((err) => console.error("Erreur chargement profil agent:", err));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // ── Charger les redirections ──────────────────────────────────────────────
   const fetchRedirections = useCallback(async () => {
     setLoading(true);
@@ -449,6 +476,7 @@ export default function AgentRedirections() {
   };
 
   const openPay = (redirection) => {
+    if (!canProcess) return;   // agent non validé : il peut accepter, pas confirmer un paiement
     setSelectedRedirection(null);
     setActionError(null);
     setPayModal({ open: true, redirection });
@@ -535,6 +563,7 @@ export default function AgentRedirections() {
         onReject={openRejectFromDetail}
         onPay={openPay}
         actionLoading={actionLoading}
+        canProcess={canProcess}
       />
 
       {/* ── Toasts ── */}
@@ -565,9 +594,20 @@ export default function AgentRedirections() {
               <Share2 size={20} className="text-indigo-600 flex-shrink-0" />
               <span className="truncate">Mes Redirections</span>
             </h1>
-            <p className="text-xs sm:text-sm text-gray-600 mt-1">
-              Parts de transactions qui vous sont confiées : acceptez-les, payez le bénéficiaire, puis confirmez
-            </p>
+            <div className="flex items-center gap-2 mt-1 flex-wrap">
+              <p className="text-xs sm:text-sm text-gray-600">
+                Parts de transactions qui vous sont confiées : acceptez-les, payez le bénéficiaire, puis confirmez
+              </p>
+              {canProcess === false && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700 border border-amber-200"
+                  title={NOT_VALIDATED}
+                >
+                  <ShieldOff size={10} />
+                  Traitement désactivé
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Badges compteurs */}
@@ -888,10 +928,12 @@ export default function AgentRedirections() {
                             {/* Part acceptée : « J'ai payé ma part » */}
                             {canPay(r) && (
                               <button
-                                title="J'ai payé ma part"
+                                title={canProcess ? "J'ai payé ma part" : NOT_VALIDATED}
                                 onClick={() => openPay(r)}
                                 disabled={actionLoading !== null}
-                                className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-40"
+                                aria-disabled={!canProcess}
+                                className={`flex items-center gap-1 px-2 py-1 text-xs font-medium text-white bg-green-600 rounded-lg transition-colors
+                                  ${canProcess ? "hover:bg-green-700 disabled:opacity-40" : "opacity-30 cursor-not-allowed"}`}
                               >
                                 <CheckCheck size={13} />
                                 J'ai payé
@@ -1008,7 +1050,10 @@ export default function AgentRedirections() {
                       <button
                         onClick={() => openPay(r)}
                         disabled={actionLoading !== null}
-                        className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-40"
+                        aria-disabled={!canProcess}
+                        title={canProcess ? "" : NOT_VALIDATED}
+                        className={`flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg transition-colors
+                          ${canProcess ? "hover:bg-green-700 disabled:opacity-40" : "opacity-30 cursor-not-allowed"}`}
                       >
                         <CheckCheck size={13} />
                         J'ai payé ma part
