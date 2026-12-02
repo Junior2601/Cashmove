@@ -1,14 +1,15 @@
 // seasonal/ChristmasDecor.jsx — décorations de Noël sur tout le site (public, client, back-office)
 // Guirlande lumineuse en haut de l'écran, neige, traîneau du Père Noël qui traverse
-// l'écran de temps en temps, bonnet sur les logos (.mc-logo, via index.css) et message
-// de vœux une fois par jour.
+// l'écran de temps en temps, bonnet sur les logos (.mc-logo, via index.css), message
+// de vœux une fois par jour, et feux d'artifice pour le nouvel an (31/12 → 6/01).
 // Purement décoratif : rien ne capte les clics, rien n'est lu par les lecteurs d'écran
 // (sauf le message de vœux), et neige / traîneau disparaissent si l'appareil demande
 // moins d'animations.
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { isChristmasSeason, isChristmasHidden, hideChristmas, shouldGreet, markGreeted, greetingFor } from "./christmas";
+import { isChristmasSeason, isChristmasHidden, hideChristmas, shouldGreet, markGreeted, greetingFor, isFireworksTime } from "./christmas";
+import Fireworks from "./Fireworks";
 
 // ─── Guirlande lumineuse ─────────────────────────────────────────────────────
 const BULB_COLORS = ["#ef4444", "#facc15", "#22c55e", "#3b82f6"];
@@ -167,6 +168,10 @@ export default function ChristmasDecor() {
   const [active, setActive] = useState(() => isChristmasSeason() && !isChristmasHidden());
   const [greeting, setGreeting] = useState(() => active && shouldGreet());
   const wishes = greetingFor();
+  // Pas de feux d'artifice si l'appareil demande moins d'animations
+  const [fireworks] = useState(
+    () => isFireworksTime() && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  );
 
   // Bonnet sur les logos (index.css) tant que les décorations sont visibles
   useEffect(() => {
@@ -190,6 +195,7 @@ export default function ChristmasDecor() {
   return createPortal(
     <>
       <div className="pointer-events-none fixed inset-0 z-[35] overflow-hidden" aria-hidden="true">
+        {fireworks && <Fireworks />}
         <Snow />
         {/* Le traîneau traverse le haut de l'écran toutes les 45 s */}
         <div className="mc-sleigh">

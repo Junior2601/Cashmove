@@ -33,6 +33,16 @@ export const isChristmasSeason = (date = new Date()) => {
   return m === 11 || (m === 0 && date.getDate() <= 6);
 };
 
+// Feux d'artifice du nouvel an : le 31 décembre et du 1er au 6 janvier.
+// VITE_FIREWORKS=on|off force l'affichage (essais) ou le coupe.
+export const isFireworksTime = (date = new Date()) => {
+  const forced = import.meta.env.VITE_FIREWORKS;
+  if (forced === "on") return true;
+  if (forced === "off") return false;
+  const m = date.getMonth();
+  return (m === 11 && date.getDate() === 31) || (m === 0 && date.getDate() <= 6);
+};
+
 // La saison de janvier appartient à celle du décembre précédent
 const season = (date = new Date()) => String(date.getMonth() === 0 ? date.getFullYear() - 1 : date.getFullYear());
 
