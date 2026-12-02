@@ -7,6 +7,7 @@
     "dev": "nodemon server.js",
     "start": "node server.js",
     "db:reset-local": "node scripts/reset-local-db.js",
+    "db:seed-demo": "node scripts/seed-local-demo.js",
     "db:check": "node scripts/migrate.js",
     "db:migrate": "node scripts/migrate.js --apply"
   },
