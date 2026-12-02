@@ -224,7 +224,27 @@ const hardDeleteBalance = async (req, res) => {
   }
 };
 
+// Historique des mouvements de soldes
+// ?agent_id&currency_id&balance_id&type=in|out|tx_in|tx_out|admin&search&from&to&page&limit
+const getMovements = async (req, res) => {
+  try {
+    const result = await BalanceService.getMovements(req.query, getUserRole(req), getUserId(req));
+    res.json({
+      success: true,
+      data: result.rows,
+      summary: result.summary,
+      balances: result.balances,
+      scope: result.scope,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(error.message === "Accès refusé" ? 403 : 500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
+  getMovements,
   createBalance,
   getAllBalances,
   getBalanceById,

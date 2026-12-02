@@ -57,6 +57,7 @@ import AgentCreate from "../pages/agent/Creation";
 
 // Paramètres communs au personnel (notifications)
 import StaffSettings from "../pages/staff/NotificationSettings";
+import BalanceMovements from "../pages/staff/BalanceMovements";
 
 export default function AppRoutes() {
   return (
@@ -109,6 +110,7 @@ export default function AppRoutes() {
           <Route path="transactions" element={<AdminTransactions />} />
           <Route path="historiques" element={<AdminHistories />} />
           <Route path="annonces" element={<AdminAnnouncements />} />
+          <Route path="soldes" element={<BalanceMovements />} />
           <Route path="parametres" element={<StaffSettings />} />
         </Route>
 
@@ -124,6 +126,7 @@ export default function AppRoutes() {
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<SemiAdminDashboard />} />
           <Route path="transactions" element={<SemiAdminTransactions />} />
+          <Route path="soldes" element={<BalanceMovements />} />
           <Route path="parametres" element={<StaffSettings />} />
         </Route>
 
@@ -142,6 +145,7 @@ export default function AppRoutes() {
           <Route path="redirections" element={<AgentRedirection />} />
           <Route path="create" element={<AgentCreate />} />
           <Route path="numbers" element={<AgentNumbers />} />
+          <Route path="soldes" element={<BalanceMovements />} />
           <Route path="parametres" element={<StaffSettings />} />
         </Route>
 

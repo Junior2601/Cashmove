@@ -329,7 +329,9 @@ export default function AgentDashboard() {
                   ? `${nonZeroBalances.length} devise${nonZeroBalances.length > 1 ? "s" : ""}`
                   : "—"}
               </p>
-              <p className="text-xs text-slate-500 mt-1">Montants disponibles</p>
+              <Link to="/agent/soldes" className="text-xs text-indigo-600 hover:underline mt-1 inline-block">
+                Voir les mouvements
+              </Link>
             </div>
             <div className="p-3 rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 group-hover:scale-110 transition-transform duration-300">
               <Wallet className="w-6 h-6 text-white" />

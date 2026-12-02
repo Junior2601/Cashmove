@@ -1,6 +1,6 @@
 // layouts/AdminLayout.jsx — espace administration (coquille commune : StaffShell)
 import {
-  LayoutDashboard, ArrowLeftRight, History, Wallet, Scale, HandCoins, TrendingUp,
+  LayoutDashboard, ArrowLeftRight, History, Wallet, ReceiptText, Scale, HandCoins, TrendingUp,
   Users, UserCog, Phone, Globe, CircleDollarSign, CreditCard, Megaphone, Settings,
 } from 'lucide-react';
 import StaffShell from './StaffShell';
@@ -18,6 +18,7 @@ const SECTIONS = [
     title: 'Finances',
     items: [
       { path: '/admin/balances', label: 'Balances', icon: Wallet },
+      { path: '/admin/soldes',   label: 'Mouvements de soldes', icon: ReceiptText },
       { path: '/admin/profits',  label: 'Profits',  icon: Scale },
       { path: '/admin/gains',    label: 'Gains',    icon: HandCoins },
       { path: '/admin/rates',    label: 'Taux',     icon: TrendingUp },

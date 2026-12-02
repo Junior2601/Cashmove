@@ -1,5 +1,6 @@
 const db = require("../config/db");
 const BalanceModel = require("../models/balance.model");
+const BalanceMovementModel = require("../models/balanceMovement.model");
 const AgentModel = require("../models/agent.model");
 const CurrencyModel = require("../models/currency.model");
 const History = require("../models/history.model");
@@ -13,6 +14,14 @@ const logMovement = (client, balanceId, amount, type, description) =>
      VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP)`,
     [balanceId, amount, type, description]
   );
+
+// Historique des soldes (migration 010) : le déclencheur sur balances enregistre
+// chaque modification dans balance_movements ; on lui donne ici son contexte
+// (type, libellé, auteur), à poser juste avant la modification.
+const setMovementContext = (client, kind, description, userRole, userId) =>
+  client.query(`SELECT set_balance_context($1::jsonb)`, [
+    JSON.stringify({ kind, description, actor_type: userRole, actor_id: userId || null }),
+  ]);
 
 class BalanceService {
   // CREATE - sans transaction (vérifications + insertion unique)
@@ -35,6 +44,7 @@ class BalanceService {
     const client = await db.getClient();
     try {
       await client.query("BEGIN");
+      await setMovementContext(client, "initial", "Solde initial", userRole, userId);
       const created = await BalanceModel.create({ agent_id, currency_id, amount: initial }, client);
       if (initial > 0) await logMovement(client, created.id, initial, "credit", "Solde initial");
       await client.query("COMMIT");
@@ -118,6 +128,44 @@ class BalanceService {
     return await BalanceModel.getBalancesByCurrency(currencyId);
   }
 
+  // HISTORIQUE DES MOUVEMENTS (migration 010)
+  //   agent              → uniquement ses propres soldes (agent_id imposé)
+  //   admin / semi-admin → tous les agents, filtre agent_id facultatif
+  static async getMovements(query, userRole, userId) {
+    if (!["admin", "semi-admin", "agent"].includes(userRole)) throw new Error("Accès refusé");
+
+    const int = (v) => {
+      const n = Number.parseInt(v, 10);
+      return Number.isInteger(n) && n > 0 ? n : null;
+    };
+    const date = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+
+    const filters = {
+      agent_id: userRole === "agent" ? userId : int(query.agent_id),
+      currency_id: int(query.currency_id),
+      balance_id: int(query.balance_id),
+      type: BalanceMovementModel.TYPE_FILTERS[query.type] ? query.type : null,
+      search: typeof query.search === "string" ? query.search.trim().slice(0, 40) || null : null,
+      from: date(query.from),
+      to: date(query.to),
+    };
+    const page = Math.max(1, int(query.page) || 1);
+    const limit = Math.min(100, int(query.limit) || 30);
+
+    const [{ rows, total, summary }, balances] = await Promise.all([
+      BalanceMovementModel.list(filters, page, limit),
+      BalanceMovementModel.currentBalances(filters),
+    ]);
+
+    return {
+      rows,
+      summary,
+      balances,
+      scope: filters.agent_id ? "agent" : "all",
+      pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    };
+  }
+
   // UPDATE (direct amount) - avec transaction
   static async updateBalanceAmount(id, amount, userRole, userId) {
     if (userRole !== "admin") throw new Error("Accès refusé");
@@ -128,6 +176,7 @@ class BalanceService {
       await client.query("BEGIN");
       const balance = await BalanceModel.findById(id, client);
       if (!balance) throw new Error("Balance non trouvée");
+      await setMovementContext(client, "adjust", `Solde fixé à ${amount}`, userRole, userId);
       const updated = await BalanceModel.updateAmount(id, amount, client);
       const diff = Number(updated.amount) - Number(balance.amount);
       if (diff !== 0) {
@@ -174,6 +223,7 @@ class BalanceService {
       const balance = await BalanceModel.findById(id, client);
       if (!balance) throw new Error("Balance non trouvée");
 
+      await setMovementContext(client, "credit", description || "Crédit manuel", userRole, userId);
       const updated = await BalanceModel.atomicAddAmount(id, amount, client);
 
       // Historique unifié
@@ -222,6 +272,7 @@ class BalanceService {
       if (currentAmount < amount) {
         throw new Error(`Solde insuffisant. Solde actuel: ${currentAmount}, débit demandé: ${amount}`);
       }
+      await setMovementContext(client, "debit", description || "Débit manuel", userRole, userId);
       const updated = await BalanceModel.atomicAddAmount(id, -amount, client);
 
       // Historique unifié
@@ -263,6 +314,7 @@ class BalanceService {
       await client.query("BEGIN");
       const balance = await BalanceModel.findById(id, client);
       if (!balance) throw new Error("Balance non trouvée");
+      await setMovementContext(client, "removed", "Solde supprimé", userRole, userId);
       const deleted = await BalanceModel.softDelete(id, client);
       if (Number(balance.amount) > 0) {
         await logMovement(client, id, Number(balance.amount), "debit", "Solde supprimé");

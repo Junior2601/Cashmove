@@ -5,6 +5,8 @@ const { verifyToken, authorizeRoles } = require("../middlewares/auth.middleware"
 
 // Routes accessibles selon rôles (vérification dans le controller via service)
 router.get("/", verifyToken, controller.getAllBalances);
+// Historique des mouvements : un agent ne voit que les siens (avant /:id)
+router.get("/movements", verifyToken, authorizeRoles("admin", "semi-admin", "agent"), controller.getMovements);
 router.post("/", verifyToken, authorizeRoles("admin"), controller.createBalance);
 router.get("/:id", verifyToken, controller.getBalanceById);
 router.get("/agent/:agent_id", verifyToken, controller.getBalancesByAgent);

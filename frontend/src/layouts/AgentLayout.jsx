@@ -1,5 +1,5 @@
 // layouts/AgentLayout.jsx — espace agent (coquille commune : StaffShell)
-import { LayoutDashboard, ArrowLeftRight, Redo2, CircleFadingPlus, Phone, Settings } from 'lucide-react';
+import { LayoutDashboard, ArrowLeftRight, Redo2, CircleFadingPlus, ReceiptText, Phone, Settings } from 'lucide-react';
 import StaffShell from './StaffShell';
 
 const SECTIONS = [
@@ -15,6 +15,7 @@ const SECTIONS = [
   {
     title: 'Mon compte',
     items: [
+      { path: '/agent/soldes',     label: 'Mes soldes',  icon: ReceiptText },
       { path: '/agent/numbers',    label: 'Mes numéros', icon: Phone },
       { path: '/agent/parametres', label: 'Paramètres',  icon: Settings },
     ],
