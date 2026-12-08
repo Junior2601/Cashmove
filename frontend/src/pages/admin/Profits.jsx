@@ -866,7 +866,10 @@ export default function AdminProfit() {
                               {fmt(b.amount)}
                             </td>
                             <td className="px-4 py-2.5 text-right text-gray-400 hidden sm:table-cell tabular-nums">
-                              {b.rate_internal != null ? fmt(b.rate_internal) : "—"}
+                              {/* Devise plus forte que le rouble (USD…) : 1 $ = 80,20 ₽ ; sinon 1 ₽ = 7,10 devise */}
+                              {b.strong_currency && b.rub_per_unit != null
+                                ? `1 ${b.currency_symbol || b.currency} = ${fmt(b.rub_per_unit)} ₽`
+                                : b.rate_internal != null ? fmt(b.rate_internal) : "—"}
                             </td>
                             <td className="px-4 py-2.5 text-right font-bold text-blue-700 tabular-nums">
                               {fmt(b.amount_rub)} ₽

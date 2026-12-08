@@ -67,6 +67,7 @@ const MARKERS = {
   "008_agent_any_country.sql": `SELECT position('a.country_id' IN prosrc) = 0 FROM pg_proc WHERE proname = 'create_transaction'`,
   "009_multi_redirections.sql": `SELECT to_regclass('public.transaction_payouts') IS NOT NULL`,
   "010_balance_movements.sql": `SELECT to_regclass('public.balance_movements') IS NOT NULL`,
+  "011_strong_currency_rate.sql": `SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'rub_per_unit')`,
 };
 
 const ask = (q) =>

@@ -1,7 +1,10 @@
 // services/profit.service.js
 // Règles de calcul : migration 006_profit_rules.sql (une seule source de vérité en SQL)
 //
-//   Taux interne      1 RUB = (taux client RUB→devise + 0,20) devise   — profit_spread()
+//   Taux interne      devise plus faible que le rouble (XOF, XAF…) :
+//                       1 RUB = (taux client RUB→devise + 0,20) devise   — profit_spread()
+//                     devise plus forte (USD, EUR…) — migration 011 :
+//                       1 devise = (taux devise→RUB + 0,20) RUB        ex. 1 $ = 80,20 ₽
 //   Par transaction   marge brute = valeur RUB encaissée − valeur RUB décaissée
 //                     bénéfice net = marge brute − commission de l'agent
 //                     (figé dans transaction_profits quand la transaction est effectuée)
@@ -158,6 +161,8 @@ const getCurrentBalancesService = async () => {
       c.symbol AS currency_symbol,
       b.amount,
       internal_rate_from_rub(b.currency_id) AS rate_internal,
+      rub_per_unit(b.currency_id)           AS rub_per_unit,
+      is_strong_currency(b.currency_id)     AS strong_currency,
       rub_value(b.amount, b.currency_id)    AS amount_rub,
       b.last_updated
     FROM balances b
@@ -194,7 +199,9 @@ const getCurrentBalancesService = async () => {
       currency:        row.currency,
       currency_symbol: row.currency_symbol,
       amount:          toFloat(row.amount),
-      rate_internal:   toFloatOrNull(row.rate_internal),
+      rate_internal:   toFloatOrNull(row.rate_internal),   // 1 RUB = x devise
+      rub_per_unit:    toFloatOrNull(row.rub_per_unit),    // 1 devise = x RUB
+      strong_currency: row.strong_currency === true,       // USD, EUR… : affiché « 1 $ = 80,20 ₽ »
       amount_rub:      amountRub,
       last_updated:    row.last_updated,
     });
