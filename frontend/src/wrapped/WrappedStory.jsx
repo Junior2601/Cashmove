@@ -292,10 +292,23 @@ const buildSlides = (w) => {
           <>
             <IconBadge icon={Zap} />
             <Kicker>Après le paiement du client, il vous faut en général</Kicker>
-            <Big className="mt-4 text-8xl text-white"><CountUp value={w.speed.median_minutes} /></Big>
-            <Rise delay={600} className="mt-2 text-2xl font-bold text-white">
-              {plural(w.speed.median_minutes, "minute", "minutes")} pour effectuer la transaction.
-            </Rise>
+            {w.speed.median_minutes < 60 ? (
+              <>
+                <Big className="mt-4 text-8xl text-white"><CountUp value={w.speed.median_minutes} /></Big>
+                <Rise delay={600} className="mt-2 text-2xl font-bold text-white">
+                  {plural(w.speed.median_minutes, "minute", "minutes")} pour effectuer la transaction.
+                </Rise>
+              </>
+            ) : (
+              <>
+                {/* Une heure ou plus : « 4 h 19 » */}
+                <Big className="mt-4 text-7xl text-white sm:text-8xl">
+                  {Math.floor(w.speed.median_minutes / 60)} h
+                  {w.speed.median_minutes % 60 ? ` ${String(w.speed.median_minutes % 60).padStart(2, "0")}` : ""}
+                </Big>
+                <Rise delay={600} className="mt-2 text-2xl font-bold text-white">pour effectuer la transaction.</Rise>
+              </>
+            )}
             {w.speed.faster_than_pct !== null && w.speed.faster_than_pct > 0 && (
               <div className="mt-6">
                 <Pill delay={1000}><Zap className="h-4 w-4" /> Plus rapide que {w.speed.faster_than_pct} % des agents</Pill>

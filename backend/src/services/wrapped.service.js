@@ -214,7 +214,8 @@ const personaOf = (w) => {
   if (t.transactions === 0) {
     return { key: "debut", title: "Tout commence", text: "Votre première transaction de l'année vous attend. Belle route avec MoveCash !" };
   }
-  if (w.speed && w.speed.faster_than_pct !== null && w.speed.faster_than_pct >= 70) {
+  // « Éclair » : vraiment rapide (≤ 30 min) ET plus rapide que la plupart des agents
+  if (w.speed && w.speed.median_minutes <= 30 && w.speed.faster_than_pct !== null && w.speed.faster_than_pct >= 70) {
     return { key: "eclair", title: "L'Éclair", text: `Vos clients n'attendent pas : vous traitez plus vite que ${w.speed.faster_than_pct} % des agents.` };
   }
   if (w.rank && w.rank.position === 1 && w.rank.of > 1) {
