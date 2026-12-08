@@ -64,6 +64,38 @@ html[data-season="halloween"] .mc-logo::after {
   .mc-spider { animation: none; }
 }
 
+/* ── Récap annuel des agents (wrapped/) ──────────────────────────────────── */
+.mc-wrap-progress {
+  width: 0;
+  animation-name: mc-wrap-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes mc-wrap-progress { to { width: 100%; } }
+.mc-wrap-rise { animation: mc-wrap-rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes mc-wrap-rise {
+  from { opacity: 0; transform: translateY(24px); }
+  to   { opacity: 1; transform: none; }
+}
+.mc-wrap-pop { animation: mc-wrap-pop 0.8s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+@keyframes mc-wrap-pop {
+  from { opacity: 0; transform: scale(0.6); }
+  to   { opacity: 1; transform: none; }
+}
+.mc-wrap-float { animation: mc-wrap-float 9s ease-in-out infinite alternate; }
+@keyframes mc-wrap-float {
+  from { transform: translate(0, 0) scale(1); }
+  to   { transform: translate(24px, -30px) scale(1.15); }
+}
+.mc-wrap-bar { transform-origin: bottom; animation: mc-wrap-bar 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes mc-wrap-bar {
+  from { transform: scaleY(0); }
+  to   { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mc-wrap-rise, .mc-wrap-pop, .mc-wrap-float, .mc-wrap-bar { animation: none; }
+}
+
 /* ── Noël (seasonal/ChristmasDecor.jsx) ──────────────────────────────────── */
 /* Flocon : tombe du haut en bas (--dur), en se balançant (--sway) */
 .mc-flake {

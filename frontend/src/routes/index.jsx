@@ -58,6 +58,8 @@ import AgentCreate from "../pages/agent/Creation";
 // Paramètres communs au personnel (notifications)
 import StaffSettings from "../pages/staff/NotificationSettings";
 import BalanceMovements from "../pages/staff/BalanceMovements";
+import AgentWrappedPage from "../wrapped/AgentWrappedPage";
+import StaffWrappedPage from "../wrapped/StaffWrappedPage";
 
 export default function AppRoutes() {
   return (
@@ -111,6 +113,7 @@ export default function AppRoutes() {
           <Route path="historiques" element={<AdminHistories />} />
           <Route path="annonces" element={<AdminAnnouncements />} />
           <Route path="soldes" element={<BalanceMovements />} />
+          <Route path="annee" element={<StaffWrappedPage />} />
           <Route path="parametres" element={<StaffSettings />} />
         </Route>
 
@@ -127,6 +130,7 @@ export default function AppRoutes() {
           <Route path="dashboard" element={<SemiAdminDashboard />} />
           <Route path="transactions" element={<SemiAdminTransactions />} />
           <Route path="soldes" element={<BalanceMovements />} />
+          <Route path="annee" element={<StaffWrappedPage />} />
           <Route path="parametres" element={<StaffSettings />} />
         </Route>
 
@@ -146,6 +150,7 @@ export default function AppRoutes() {
           <Route path="create" element={<AgentCreate />} />
           <Route path="numbers" element={<AgentNumbers />} />
           <Route path="soldes" element={<BalanceMovements />} />
+          <Route path="annee" element={<AgentWrappedPage />} />
           <Route path="parametres" element={<StaffSettings />} />
         </Route>
 

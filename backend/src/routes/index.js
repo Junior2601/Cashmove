@@ -19,6 +19,7 @@ const gainRoutes = require("./gain.routes");
 const meRoutes = require("./me.routes");
 const announcementRoutes = require("./announcement.routes");
 const pushRoutes = require("./push.routes");
+const wrappedRoutes = require("./wrapped.routes");
 // const benefitRoutes = require("./benefit.routes");
 
 
@@ -40,6 +41,7 @@ router.use("/gains", gainRoutes);
 router.use("/me", meRoutes);
 router.use("/announcements", announcementRoutes);
 router.use("/push", pushRoutes);
+router.use("/wrapped", wrappedRoutes);
 // router.use("/benefit", benefitRoutes);
 
 // route test

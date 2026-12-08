@@ -1,5 +1,5 @@
 // layouts/SemiAdminLayout.jsx — espace semi-admin (coquille commune : StaffShell)
-import { LayoutDashboard, ArrowLeftRight, ReceiptText, Settings } from 'lucide-react';
+import { LayoutDashboard, ArrowLeftRight, ReceiptText, Sparkles, Settings } from 'lucide-react';
 import StaffShell from './StaffShell';
 
 const SECTIONS = [
@@ -9,6 +9,7 @@ const SECTIONS = [
       { path: '/semi-admin/dashboard',    label: 'Tableau de bord', icon: LayoutDashboard },
       { path: '/semi-admin/transactions', label: 'Transactions',    icon: ArrowLeftRight, live: true },
       { path: '/semi-admin/soldes',       label: 'Mouvements de soldes', icon: ReceiptText },
+      { path: '/semi-admin/annee',        label: 'Récaps annuels',       icon: Sparkles },
     ],
   },
   {
@@ -17,7 +18,7 @@ const SECTIONS = [
   },
 ];
 
-// Toutes les rubriques tiennent dans la barre du bas : pas de « Menu »
+// Barre du bas (mobile) ; les autres rubriques sont dans « Menu »
 const BOTTOM = [
   { path: '/semi-admin/dashboard',    label: 'Accueil',      icon: LayoutDashboard },
   { path: '/semi-admin/transactions', label: 'Transactions', icon: ArrowLeftRight, central: true, live: true },

@@ -14,6 +14,8 @@ import {
   ShieldAlert,
   User,
   Coins,
+  Sparkles,
+  ArrowRight,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import api from "../../api/axios";
@@ -315,6 +317,27 @@ export default function AgentDashboard() {
           {loading ? "Actualisation..." : "Actualiser"}
         </button>
       </div>
+
+      {/* ── Récap annuel : en décembre et en janvier ── */}
+      {(new Date().getMonth() === 11 || new Date().getMonth() === 0) && (
+        <Link
+          to="/agent/annee"
+          className="group relative block overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-700 via-blue-700 to-fuchsia-600 p-5 text-white shadow-md transition-shadow hover:shadow-lg"
+        >
+          <span className="absolute -bottom-6 right-2 select-none text-7xl font-black leading-none text-white/10" aria-hidden="true">
+            {new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear()}
+          </span>
+          <span className="relative flex items-center gap-2 text-sm font-semibold text-white/90">
+            <Sparkles className="h-4 w-4" /> Mon année MoveCash
+          </span>
+          <span className="relative mt-1 block text-xl font-black">
+            Votre année {new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear()} est prête
+          </span>
+          <span className="relative mt-1 inline-flex items-center gap-1 text-sm text-white/85 group-hover:text-white">
+            Revivez vos chiffres et vos records <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+          </span>
+        </Link>
+      )}
 
       {/* ── Cartes statistiques ── */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
