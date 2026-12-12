@@ -1236,16 +1236,16 @@ BEGIN
     v_old_send := v_send_bal.amount;
     v_new_send := v_old_send + v_tx.send_amount;
     v_new_recv := v_old_recv - v_total_debit;
-    v_gain     := ROUND((v_tx.receive_amount * v_tx.commission_applied) / 100, 2);
+    v_gain     := ROUND((v_tx.send_amount * v_tx.commission_applied) / 100, 2);
 
     -- 10. Mise à jour des balances
     UPDATE balances SET amount = v_new_send, last_updated = NOW() WHERE id = v_send_bal.id;
     UPDATE balances SET amount = v_new_recv, last_updated = NOW() WHERE id = v_recv_bal.id;
 
-    -- 11. Gain → agent d'origine
+    -- 11. Gain → agent d'origine, en devise d'envoi (% du montant envoyé)
     INSERT INTO gains (transaction_id, agent_id, currency_id, gain_amount,
                        commission_percent_applied, created_at)
-    VALUES (v_tx.id, v_origin_agent_id, v_to_currency, v_gain,
+    VALUES (v_tx.id, v_origin_agent_id, v_from_currency, v_gain,
             v_tx.commission_applied, NOW());
 
     -- 12. Finaliser
@@ -1273,7 +1273,7 @@ BEGIN
             'transaction_id',  v_tx.id,
             'actor_type',      p_actor_type,
             'gain',            v_gain,
-            'gain_currency',   v_to_code,
+            'gain_currency',   v_from_code,
             'is_redirected',   v_is_redirected,
             'origin_agent_id', v_origin_agent_id,
             'payout_agent_id', v_payout_agent_id,
@@ -1299,8 +1299,8 @@ BEGIN
         ),
         'gain', jsonb_build_object(
             'amount',          v_gain,
-            'currency',        v_to_code,
-            'currency_symbol', v_to_symbol,
+            'currency',        v_from_code,
+            'currency_symbol', v_from_symbol,
             'agent_id',        v_origin_agent_id,
             'commission_rate', v_tx.commission_applied
         )
